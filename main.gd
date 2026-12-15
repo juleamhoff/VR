@@ -2,7 +2,8 @@ extends Node3D
 ## Körper-Puzzle für die Meta Quest 3S (Godot 4.8, OpenXR).
 ## Alles wird im Code aufgebaut, damit das Projekt nur wenige Dateien hat.
 ## Bedienung: Mit dem Controller auf ein Organ zeigen, Auslöser halten, ziehen,
-## loslassen. Greifer-Taste (seitlich) = neu mischen.
+## loslassen. Stick vor/zurück = Organ wegschieben/heranziehen.
+## Greifer-Taste (seitlich) = neu mischen.
 
 const SNAP := 0.14          # Einrast-Abstand in Metern
 const BODY_Z := -1.4        # Abstand der Figur vor dir
@@ -310,9 +311,10 @@ func _select_start(c: XRController3D) -> void:
 		c.trigger_haptic_pulse("haptic", 0.0, 0.4, 0.04, 0.0)
 		return
 	var organ := n as Organ
+	# Organ bleibt in dem Abstand am Strahl hängen, in dem es gegriffen wurde.
+	# Mit dem Stick lässt es sich näher heranziehen oder wegschieben.
 	organ.reparent(c, true)
-	organ.position = Vector3(0, 0, -0.3)   # Organ schwebt 30 cm vor der Hand
-	organ.rotation = Vector3.ZERO
+	organ.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * S), organ.global_position)
 	organ.holder = c
 	held[c] = organ
 	c.trigger_haptic_pulse("haptic", 0.0, 0.3, 0.04, 0.0)
@@ -414,6 +416,9 @@ func _process(delta: float) -> void:
 		m.albedo_color.a = 0.28
 	for c in held.keys():
 		var o: Organ = held[c]
+		var stick: Vector2 = (c as XRController3D).get_vector2("primary")
+		if absf(stick.y) > 0.15:
+			o.position.z = clampf(o.position.z - stick.y * delta * 1.5, -4.0, -0.25)
 		for t in targets:
 			if not t["filled"] and t["type"] == o.type and o.global_position.distance_to(t["pos"]) < SNAP:
 				var m := (t["ghost"] as MeshInstance3D).material_override as StandardMaterial3D
