@@ -439,7 +439,7 @@ function drawHud(){const p=P.hud,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
 function drawHelp(){const p=P.help,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
   panelBg(c,W,H,'#fbf1de','#a77b45');p.buttons=[];c.textBaseline='top';c.textAlign='left';
   c.fillStyle='#6b3f17';c.font=F(48,true);c.fillText("So geht's",pad,22);c.fillStyle='#4a2f17';c.font=F(32);let y=96;
-  for(const t of ['1. „Murmel ▶“ lässt eine Murmel am Start los.','2. Murmel greifen: Strahl drauf, Auslöser halten, loslassen = fallen lassen oder werfen.','3. Triff das Ziel mit dem Stern!','4. Bauen: AN → Teile greifen, versetzen, loslassen. Teil halten: Stick links/rechts = drehen, hoch/runter = Höhe. Mit den Knöpfen kommen neue Teile dazu: Kurven, Spirale, Wippe, Schanze, Dominos.','5. Farbige Ziele nehmen nur Murmeln der gleichen Farbe.','Tisch von allen Seiten: rechter Stick links/rechts oder „Drehen“. Zu tief? „Höher“ hebt dich an.','PC: ziehen = Tisch drehen · Shift+ziehen = umsehen (Tafeln) · Bild↑↓ = Höhe · Teil halten: R = drehen, ↑↓ = Höhe.'])y=para(c,t,pad,y,tw,42)+12;
+  for(const t of ['1. „Murmel ▶“ lässt eine Murmel am Start los.','2. Murmel greifen: Strahl drauf, Auslöser halten, loslassen = fallen lassen oder werfen.','3. Triff das Ziel mit dem Stern!','4. Bauen: AN → Teile greifen, versetzen, loslassen. Teil halten: Stick links/rechts = frei drehen, hoch/runter = Höhe. Mit den Knöpfen kommen neue Teile dazu: Kurven, Spirale, Wippe, Schanze, Dominos.','5. Farbige Ziele nehmen nur Murmeln der gleichen Farbe.','Tisch von allen Seiten: rechter Stick links/rechts oder „Drehen“. Zu tief? „Höher“ hebt dich an.','PC: ziehen = Tisch drehen · Shift+ziehen = umsehen (Tafeln) · Bild↑↓ = Höhe · Teil halten: Mausrad = frei drehen, R = 15°, ↑↓ = Höhe.'])y=para(c,t,pad,y,tw,42)+12;
   button(p,'helpclose','Schild ausblenden',pad,H-100,tw,76,{fs:30});}
 function redraw(){if(dirty.hud){drawHud();P.hud.tex.needsUpdate=true;dirty.hud=false;}if(dirty.help){drawHelp();P.help.tex.needsUpdate=true;dirty.help=false;}}
 function panelAct(id){
@@ -488,7 +488,8 @@ function updatePieceHold(p){
   else{ray.set(mouseRay.o,mouseRay.d);const t=(p.planeY-mouseRay.o.y)/mouseRay.d.y;if(t>0&&isFinite(t)){const q=mouseRay.o.clone().addScaledVector(mouseRay.d,t);
     movePiece(p,new THREE.Vector3(snap(q.x+p.mouseOff.x,0.02),p.planeY,snap(q.z+p.mouseOff.z,0.02)),p.yaw);}}
   shadowDirty();}
-function stickPiece(p,dx,dy){if(dx){p.yaw+=dx*Math.PI/12;movePiece(p,p.pos,p.yaw);sfx.pop();haptic(0.2,15);}if(dy)p.off.y+=dy*0.02;shadowDirty();}
+// frei drehen: Stick-Ausschlag × Zeit (volle Auslenkung ≈ 2,2 rad/s), Höhe ≈ 0,18 m/s
+function stickPiece(p,dx,dy){if(dx){p.yaw-=dx*2.2;movePiece(p,p.pos,p.yaw);}if(dy)p.off.y-=dy*0.18;shadowDirty();}
 function releasePiece(p){p.hold=null;shadowDirty();sfx.pop();}
 const _o=new THREE.Vector3(),_dd=new THREE.Vector3(),_mt=new THREE.Matrix4();
 function pickFrom(c){c.updateMatrixWorld();_mt.identity().extractRotation(c.matrixWorld);_o.setFromMatrixPosition(c.matrixWorld);_dd.set(0,0,-1).applyMatrix4(_mt);return pick(_o,_dd);}
@@ -516,7 +517,7 @@ dom.addEventListener('pointermove',e=>{rayMouse(e);
 dom.addEventListener('pointerup',e=>{rayMouse(e);
   if(mouseHeld){const h=mouseHeld;mouseHeld=null;if(h.m){let v=new THREE.Vector3();if(mouseHist.length>=2){const a=mouseHist[0],b=mouseHist[mouseHist.length-1],dt=(b.t-a.t)/1000;if(dt>0.02)v=b.p.clone().sub(a.p).multiplyScalar(1/dt).clampLength(0,4);}releaseMarble(h.m,v);}else releasePiece(h.p);return;}
   if(drag&&drag.moved<=6&&drag.btn)panelAct(drag.btn.id);drag=null;});
-dom.addEventListener('wheel',e=>{e.preventDefault();camera.fov=Math.max(35,Math.min(100,camera.fov+e.deltaY*0.04));camera.updateProjectionMatrix();},{passive:false});
+dom.addEventListener('wheel',e=>{e.preventDefault();if(mouseHeld&&mouseHeld.p){const p=mouseHeld.p;movePiece(p,p.pos,p.yaw-e.deltaY*0.003);shadowDirty();return;}camera.fov=Math.max(35,Math.min(100,camera.fov+e.deltaY*0.04));camera.updateProjectionMatrix();},{passive:false});
 addEventListener('keydown',e=>{
   if(mouseHeld&&mouseHeld.p){const p=mouseHeld.p;if(e.key==='r'||e.key==='R'){movePiece(p,p.pos,p.yaw+Math.PI/12);shadowDirty();}
     if(e.key==='ArrowUp'){p.planeY+=0.02;e.preventDefault();}if(e.key==='ArrowDown'){p.planeY=Math.max(BY+0.03,p.planeY-0.02);e.preventDefault();}return;}
@@ -534,9 +535,12 @@ function frame(){
   if(renderer.xr.isPresenting){
     const ses=renderer.xr.getSession();
     const heldP=ctrls.map(c=>c.userData.held&&c.userData.held.p).find(Boolean);
-    ses.inputSources.forEach((src,si)=>{const gp=src.gamepad;if(!gp||gp.axes.length<4)return;const x=gp.axes[2],y=gp.axes[3];const lk=(snapLocks[si]||(snapLocks[si]={x:false,y:false}));
-      if(Math.abs(x)>0.7&&!lk.x){lk.x=true;if(heldP)stickPiece(heldP,x>0?1:-1,0);else orbit+=(x>0?-1:1)*Math.PI/6;}else if(Math.abs(x)<0.3)lk.x=false;
-      if(Math.abs(y)>0.7&&!lk.y){lk.y=true;if(heldP)stickPiece(heldP,0,y<0?1:-1);}else if(Math.abs(y)<0.3)lk.y=false;});
+    let sx=0,sy=0;
+    ses.inputSources.forEach((src,si)=>{const gp=src.gamepad;if(!gp||gp.axes.length<4)return;const x=gp.axes[2],y=gp.axes[3];
+      if(heldP){const dz=v=>Math.abs(v)<0.18?0:(v-Math.sign(v)*0.18)/0.82;sx+=dz(x);sy+=dz(y);return;}
+      const lk=(snapLocks[si]||(snapLocks[si]={x:false}));
+      if(Math.abs(x)>0.7&&!lk.x){lk.x=true;orbit+=(x>0?-1:1)*Math.PI/6;}else if(Math.abs(x)<0.3)lk.x=false;});
+    if(heldP&&(sx||sy))stickPiece(heldP,Math.max(-1,Math.min(1,sx))*dt,Math.max(-1,Math.min(1,sy))*dt);
     for(const c of ctrls){if(!c.userData.input)continue;c.getWorldPosition(_cw);const hs=c.userData.hist;hs.push({t:now,p:_cw.clone()});while(hs.length>2&&now-hs[0].t>120)hs.shift();
       if(hs.length>=2){const a=hs[0],b=hs[hs.length-1],ddt=(b.t-a.t)/1000;if(ddt>0.02)c.userData.vel.copy(b.p).sub(a.p).multiplyScalar(1/ddt).clampLength(0,4);}
       const hd=c.userData.held;
