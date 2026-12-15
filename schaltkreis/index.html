@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Schaltkreis-Labor v0.1</title>
+<meta name="claude:search" content="Interaktives Schaltkreis-Labor in 3D mit WebXR-Unterstützung für Meta Quest. Man schaltet Schalter und Lampen an einem Schaltbrett, vergleicht Reihen-, Parallel- und Wechselschaltung und sucht eine defekte Lampe. Dunkles Layout mit Infotafeln links und rechts; Stromfluss als gelbe Punkte. Lernspiel, Elektrik-Simulator, Physik-Unterricht.">
+<style>
+html,body{margin:0;height:100%;background:#0d1117;overflow:hidden;font-family:system-ui,sans-serif}
+canvas{display:block}
+#err{position:fixed;left:0;top:0;right:0;background:#a00;color:#fff;padding:6px 10px;font-size:13px;display:none;z-index:9;white-space:pre-wrap}
+#ver{position:fixed;left:8px;bottom:6px;color:#7d8aa0;font-size:12px;z-index:2;pointer-events:none}
+</style>
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="err"></div>
+<div id="ver">Schaltkreis-Labor v0.1 · ?perf=1 Leistungsanzeige</div>
+<script type="module">
+import * as THREE from 'three';
+import {VRButton} from 'three/addons/webxr/VRButton.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+
+const VERSION='0.1';
+const Q=new URLSearchParams(location.search);
+const PERF=Q.get('perf')==='1', TEST=Q.get('test')==='1', EYE=Q.get('eye'); // EYE=L|R: Brillenansicht-Test am PC
+window.__errors=[];
+function showErr(m){window.__errors.push(String(m));const e=document.getElementById('err');e.style.display='block';e.textContent=window.__errors.slice(-3).join('\n');}
+addEventListener('error',e=>showErr(e.message));
+addEventListener('unhandledrejection',e=>showErr(e.reason));
+
+/* ============ Modell (MODELL/THEORIE): ideale Quelle, Lampen als Festwiderstand ============ */
+const VB=6, RL=30, PN=VB*VB/RL;           // 6 V, 30 Ohm, Nennleistung 1,2 W
+const fmt=(v,d=1)=>v.toFixed(d).replace('.',',');
+
+function solve(def){
+  const E=[];
+  for(const e of def.elems){
+    if(e.type==='sw') E.push({id:e.id,a:e.a,b:e.b,g:S.sw[e.id]?1000:0});
+    else if(e.type==='lamp'){const L=S.lamp[e.id];E.push({id:e.id,a:e.a,b:e.b,g:(L.screwed&&!L.defect)?1/RL:0});}
+    else if(e.type==='co'){const p=S.co[e.id];
+      E.push({id:e.id+'u',a:e.c,b:e.u,g:p===0?1000:0});
+      E.push({id:e.id+'d',a:e.c,b:e.d,g:p===1?1000:0});}
+  }
+  const names=new Set();E.forEach(e=>{names.add(e.a);names.add(e.b);});
+  const unk=[...names].filter(n=>n!=='gnd'&&n!=='vcc'),idx={};unk.forEach((n,i)=>idx[n]=i);
+  const n=unk.length,A=Array.from({length:n},()=>new Float64Array(n+1)),V={gnd:0,vcc:VB};
+  for(let i=0;i<n;i++)A[i][i]+=1e-9;
+  for(const e of E){if(e.g<=0)continue;const ia=idx[e.a],ib=idx[e.b];
+    if(ia!==undefined)A[ia][ia]+=e.g; if(ib!==undefined)A[ib][ib]+=e.g;
+    if(ia!==undefined&&ib!==undefined){A[ia][ib]-=e.g;A[ib][ia]-=e.g;}
+    else if(ia!==undefined)A[ia][n]+=e.g*V[e.b]; else if(ib!==undefined)A[ib][n]+=e.g*V[e.a];}
+  for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;
+    [A[c],A[p]]=[A[p],A[c]];
+    for(let r=c+1;r<n;r++){const f=A[r][c]/A[c][c];for(let k=c;k<=n;k++)A[r][k]-=f*A[c][k];}}
+  const x=new Float64Array(n);
+  for(let r=n-1;r>=0;r--){let s=A[r][n];for(let k=r+1;k<n;k++)s-=A[r][k]*x[k];x[r]=s/A[r][r];}
+  unk.forEach((nm,i)=>V[nm]=x[i]);
+  const I={};let ib=0;
+  for(const e of E)I[e.id]=(V[e.a]-V[e.b])*e.g;
+  for(const e of E){if(e.a==='vcc')ib+=I[e.id];if(e.b==='vcc')ib-=I[e.id];}
+  const lamp={};
+  for(const e of def.elems)if(e.type==='lamp'){const U=V[e.a]-V[e.b],i=I[e.id],P=U*i,r=Math.max(0,P/PN);
+    lamp[e.id]={U,I:i,P,b:r<0.02?0:Math.min(1,Math.pow(r,0.6))};}
+  return {V,I,ib,lamp};
+}
+
+/* ============ Schaltungen (Brett-Koordinaten in m, Strom fließt in Pfeilrichtung der Leitungen) ============ */
+const H=0.2; // halbe Länge Schalter/Lampe
+const sw=(id,cx,cy,dir,a,b,tag)=>({id,type:'sw',cx,cy,dir,a,b,tag:tag??-0.2});
+const lamp=(id,cx,cy,dir,a,b,tag,defect)=>({id,type:'lamp',cx,cy,dir,a,b,tag:tag??-0.19,defect});
+const CIRC={
+ c1:{elems:[sw('S1',-0.1,0.35,1,'vcc','n1'),lamp('L1',0.3,-0.35,-1,'n1','gnd',0.19)],
+  wires:[{p:[[-1,0.2],[-1,0.35],[-0.3,0.35]],i:['S1']},
+         {p:[[0.1,0.35],[1,0.35],[1,-0.35],[0.5,-0.35]],i:['S1']},
+         {p:[[0.1,-0.35],[-1,-0.35],[-1,-0.2]],i:['L1']}]},
+ c2:{elems:[sw('S1',-0.1,0.35,1,'vcc','n1'),lamp('L1',0.6,-0.35,-1,'n1','n2',0.19),lamp('L2',0.05,-0.35,-1,'n2','gnd',0.19)],
+  wires:[{p:[[-1,0.2],[-1,0.35],[-0.3,0.35]],i:['S1']},
+         {p:[[0.1,0.35],[1,0.35],[1,-0.35],[0.8,-0.35]],i:['S1']},
+         {p:[[0.4,-0.35],[0.25,-0.35]],i:['L1']},
+         {p:[[-0.15,-0.35],[-1,-0.35],[-1,-0.2]],i:['L2']}]},
+ c3:{elems:[sw('S1',-0.6,0.45,1,'vcc','n1'),lamp('L1',0.3,0.2,-1,'n1','gnd'),lamp('L2',0.3,-0.2,-1,'n1','gnd')],
+  wires:[{p:[[-1,0.2],[-1,0.45],[-0.8,0.45]],i:['S1']},
+         {p:[[-0.4,0.45],[0.9,0.45],[0.9,0.2]],i:['S1']},
+         {p:[[0.9,0.2],[0.9,-0.2]],i:['L2']},
+         {p:[[0.9,0.2],[0.5,0.2]],i:['L1']},
+         {p:[[0.9,-0.2],[0.5,-0.2]],i:['L2']},
+         {p:[[0.1,0.2],[-0.2,0.2]],i:['L1']},
+         {p:[[0.1,-0.2],[-0.2,-0.2]],i:['L2']},
+         {p:[[-0.2,0.2],[-0.2,-0.2]],i:['L1']},
+         {p:[[-0.2,-0.2],[-0.2,-0.45],[-1,-0.45],[-1,-0.2]],i:['L1','L2']}]},
+ c4:{elems:[
+    {id:'W1',type:'co',cx:-0.55,cy:0.35,c:'vcc',u:'tu',d:'td',pc:[-0.75,0.35],pu:[-0.35,0.45],pd:[-0.35,0.25],tag:-0.29},
+    {id:'W2',type:'co',cx:0.55,cy:0.35,c:'n3',u:'tu',d:'td',pc:[0.75,0.35],pu:[0.35,0.45],pd:[0.35,0.25],tag:-0.29,rev:true},
+    lamp('L1',0.5,-0.35,-1,'n3','gnd',0.19)],
+  init:{W1:0,W2:1},
+  wires:[{p:[[-1,0.2],[-1,0.35],[-0.75,0.35]],i:['W1u','W1d']},
+         {p:[[-0.35,0.45],[0.35,0.45]],i:['W1u']},
+         {p:[[-0.35,0.25],[0.35,0.25]],i:['W1d']},
+         {p:[[0.75,0.35],[1,0.35],[1,-0.35],[0.7,-0.35]],i:['W2u','W2d'],rev:true},
+         {p:[[0.3,-0.35],[-1,-0.35],[-1,-0.2]],i:['L1']}]},
+ c5:{elems:[sw('S1',-0.1,0.35,1,'vcc','n1'),lamp('L1',0.6,-0.35,-1,'n1','n2',0.19),lamp('L2',0.05,-0.35,-1,'n2','n3',0.19,true),lamp('L3',-0.5,-0.35,-1,'n3','gnd',0.19)],
+  wires:[{p:[[-1,0.2],[-1,0.35],[-0.3,0.35]],i:['S1']},
+         {p:[[0.1,0.35],[1,0.35],[1,-0.35],[0.8,-0.35]],i:['S1']},
+         {p:[[0.4,-0.35],[0.25,-0.35]],i:['L1']},
+         {p:[[-0.15,-0.35],[-0.3,-0.35]],i:['L2']},
+         {p:[[-0.7,-0.35],[-1,-0.35],[-1,-0.2]],i:['L3']}]}
+};
+// W2: Strom fließt von den Wechsel-Kontakten zum gemeinsamen Anschluss -> Elemente W2u/W2d haben a=tu/td, b=n3
+// (im Solver symmetrisch, Vorzeichen nur für die Punkte relevant): hier umgekehrt abgebildet:
+CIRC.c4.elems[1]={...CIRC.c4.elems[1],c:'n3',u:'tu',d:'td'};
+
+const STEPS=[
+ {key:'c1',title:'Einfacher Stromkreis',
+  task:'Schließe den Schalter S1, damit die Lampe L1 leuchtet.',
+  hint:'Ziele auf den Schalter S1 (oben) und drücke den Auslöser. Am PC: Klick.',
+  model:'ideale Quelle 6 V, Lampe = Widerstand 30 Ω (6 V / 1,2 W, Annahme).',
+  viz:'gelbe Punkte = Stromrichtung (+ nach −); Helligkeit folgt der Leistung.',
+  check:m=>S.sw.S1&&m.lit('L1'),
+  q:'Warum leuchtet L1 erst, wenn S1 geschlossen ist?',
+  opts:['Der Schalter erzeugt die Spannung.','Nur im geschlossenen Stromkreis kann Strom von Plus über L1 nach Minus fließen.','Die Batterie schaltet sich erst beim Schließen ein.'],ok:1,
+  why:'Ein offener Schalter unterbricht den Stromkreis. Die Spannung liefert immer die Batterie.'},
+ {key:'c2',title:'Reihenschaltung',
+  task:'Schließe S1. Schraube dann L1 heraus (Klick auf L1) und beobachte L2.',
+  hint:'Erst S1 schließen, beide Lampen leuchten schwächer. Dann auf die Lampe L1 klicken.',
+  model:'Reihe: Strom überall gleich, Spannung teilt sich (je Lampe 3 V).',
+  viz:'gelbe Punkte = Stromrichtung (+ nach −); Lampen sind nur halb so hell.',
+  check:m=>{if(m.lit('L1')&&m.lit('L2'))S.litSeen=true;return S.litSeen&&S.sw.S1&&!S.lamp.L1.screwed;},
+  q:'Was passiert in der Reihenschaltung, wenn eine Lampe herausgeschraubt wird?',
+  opts:['Die andere Lampe wird heller.','Nur die herausgeschraubte Lampe geht aus.','Der Stromkreis ist unterbrochen: beide Lampen gehen aus.'],ok:2,
+  why:'Es gibt nur einen Stromweg. Fehlt ein Bauteil, fließt nirgends Strom.'},
+ {key:'c3',title:'Parallelschaltung',
+  task:'Schließe S1 und schraube L1 heraus. Wie verhält sich L2? Achte auf den Batteriestrom.',
+  hint:'S1 schließen, dann L1 anklicken. Vergleiche die Stromstärke der Batterie vorher und nachher.',
+  model:'Parallel: jede Lampe liegt an 6 V, Ströme addieren sich (je 0,20 A).',
+  viz:'gelbe Punkte = Stromrichtung (+ nach −); Punktdichte wächst mit dem Strom.',
+  check:m=>{if(m.lit('L1')&&m.lit('L2'))S.litSeen=true;return S.litSeen&&S.sw.S1&&!S.lamp.L1.screwed&&m.lit('L2');},
+  q:'Warum leuchtet L2 weiter, obwohl L1 herausgeschraubt ist?',
+  opts:['L2 hat einen eigenen geschlossenen Stromweg zur Batterie.','L2 bekommt den Strom von L1 geliehen.','Die Batterie liefert danach mehr Spannung.'],ok:0,
+  why:'Jeder Zweig liegt direkt an der Batterie. Fällt ein Zweig aus, laufen die anderen weiter. So sind Steckdosen im Haus geschaltet.'},
+ {key:'c4',title:'Wechselschaltung',
+  task:'Schalte die Lampe mit W1 an und mit W2 wieder aus.',
+  hint:'W1 und W2 haben je zwei Stellungen (oben/unten). Die Lampe leuchtet, wenn beide auf derselben Leitung stehen.',
+  model:'Zwei Wechselschalter, zwei Verbindungsleitungen, ideale Kontakte.',
+  viz:'gelbe Punkte zeigen, über welche der zwei Leitungen der Strom läuft.',
+  check:m=>{if(m.lit('L1'))S.litSeen=true;return S.litSeen&&!m.lit('L1');},
+  q:'Wo setzt man eine Wechselschaltung typischerweise ein?',
+  opts:['Bei jeder Taschenlampe.','Nur bei Autobatterien.','Flur- oder Treppenlicht, das von zwei Stellen schaltbar ist.'],ok:2,
+  why:'Jeder der beiden Schalter kann den Zustand der Lampe umkehren, egal wie der andere steht.'},
+ {key:'c5',title:'Fehlersuche',
+  task:'Schließe S1. Alle Lampen bleiben dunkel. Finde die defekte Lampe (Werkzeug Prüfen) und tausche sie (Werkzeug Tauschen).',
+  hint:'Links Werkzeug „Prüfen“ wählen, jede Lampe anklicken. Dann „Tauschen“ wählen und die defekte Lampe anklicken.',
+  model:'Reihe aus drei Lampen; eine hat einen defekten Glühfaden (Widerstand unendlich).',
+  viz:'Prüfung zeigt den Zustand des Glühfadens; Punkte erscheinen erst bei geschlossenem Kreis.',
+  tools:true,
+  check:m=>S.sw.S1&&m.lit('L1')&&m.lit('L2')&&m.lit('L3'),
+  q:'Warum sind in der Reihenschaltung alle Lampen dunkel, obwohl nur eine defekt ist?',
+  opts:['Die defekte Lampe verbraucht den ganzen Strom.','Die defekte Lampe unterbricht den einzigen Stromweg.','Der Schalter ist dann automatisch kaputt.'],ok:1,
+  why:'Ein unterbrochener Glühfaden wirkt wie ein geöffneter Schalter im Kreis. Mit Prüfen findest du die Stelle.'}
+];
+
+/* ============ Zustand ============ */
+const S={step:0,sw:{},co:{},lamp:{},litSeen:false,done:false,answered:false,selected:-1,wrongSel:{},feedback:'',hintShown:false,
+  tool:'screw',msg:'',msgUntil:0,helpVisible:true,finished:false,t0:performance.now(),stepT0:performance.now(),log:[]};
+let sol=null,circ=null;
+const dirty={info:true,q:true,help:true};
+
+function initStep(i){
+  const st=STEPS[i],def=CIRC[st.key];
+  S.step=i;S.sw={};S.co={};S.lamp={};S.litSeen=false;S.done=false;S.answered=false;S.selected=-1;S.wrongSel={};S.feedback='';S.hintShown=false;S.tool='screw';S.msg='';
+  for(const e of def.elems){
+    if(e.type==='sw')S.sw[e.id]=false;
+    if(e.type==='co')S.co[e.id]=def.init?def.init[e.id]:0;
+    if(e.type==='lamp')S.lamp[e.id]={screwed:true,defect:!!e.defect,tested:false};
+  }
+  if(!S.log[i])S.log[i]={title:st.title,secs:0,wrong:0,hints:0,mistakes:[],resets:0};
+  S.stepT0=performance.now();
+  buildCircuit(st);
+  recompute();dirty.info=dirty.q=true;
+}
+const measure=()=>({lit:id=>sol.lamp[id].b>0.05});
+
+/* ============ three.js Grundgerüst ============ */
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFramebufferScaleFactor(1.0);      // Framebuffer 1.0
+renderer.xr.setFoveation(0.3);                   // Foveation 0.25–0.3
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+renderer.xr.addEventListener('sessionstart',()=>{renderer.xr.setFoveation(0.3);});
+
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x121821);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.05,60);
+const rig=new THREE.Group();rig.add(camera);scene.add(rig);
+camera.position.set(EYE==='L'?-0.032:EYE==='R'?0.032:0,1.55,0.25);
+if(EYE)camera.fov=96;
+let yaw=0,pitch=-0.02;
+scene.add(new THREE.HemisphereLight(0xffffff,0x4a5568,1.25));
+const sun=new THREE.DirectionalLight(0xffffff,1.1);sun.position.set(1.5,3,2.5);scene.add(sun);
+
+const F=(px,b)=>`${b?'bold ':''}${px}px system-ui,"Segoe UI",Arial,sans-serif`;
+function rr(c,x,y,w,h,r){c.beginPath();c.roundRect(x,y,w,h,r);}
+function wrapLines(c,t,mw){const out=[];let cur='';for(const w of t.split(' ')){const s=cur?cur+' '+w:w;if(c.measureText(s).width>mw&&cur){out.push(cur);cur=w;}else cur=s;}if(cur)out.push(cur);return out;}
+function para(c,t,x,y,mw,lh,max=99){const L=wrapLines(c,t,mw);L.slice(0,max).forEach((l,i)=>c.fillText(l,x,y+i*lh));return y+Math.min(L.length,max)*lh;}
+
+/* ============ Statische Geometrie zusammenfassen (mergeStatic) ============ */
+function mergeStatic(parent,items){
+  const by=new Map();
+  for(const it of items){if(!by.has(it.mat))by.set(it.mat,[]);by.get(it.mat).push(it.g);}
+  const meshes=[];
+  for(const [mat,arr] of by){const g=mergeGeometries(arr,false);arr.forEach(a=>a.dispose());const m=new THREE.Mesh(g,mat);parent.add(m);meshes.push(m);}
+  return meshes;
+}
+const tmpM=new THREE.Matrix4(),tmpQ=new THREE.Quaternion(),tmpE=new THREE.Euler(),tmpV=new THREE.Vector3(),one=new THREE.Vector3(1,1,1);
+function addBox(items,mat,w,h,d,x,y,z,rz=0){const g=new THREE.BoxGeometry(w,h,d);tmpM.compose(tmpV.set(x,y,z),tmpQ.setFromEuler(tmpE.set(0,0,rz)),one);g.applyMatrix4(tmpM);items.push({mat,g});}
+function addCyl(items,mat,r,h,x,y,z,seg=14){const g=new THREE.CylinderGeometry(r,r,h,seg);g.rotateX(Math.PI/2);g.translate(x,y,z);items.push({mat,g});}
+
+const M={
+ wire:new THREE.MeshLambertMaterial({color:0xb4642a}),post:new THREE.MeshLambertMaterial({color:0xd9b44a}),
+ base:new THREE.MeshLambertMaterial({color:0xcfd5de}),sock:new THREE.MeshLambertMaterial({color:0x7a828f}),
+ bat:new THREE.MeshLambertMaterial({color:0x22304f}),plus:new THREE.MeshLambertMaterial({color:0xd03a3a}),minus:new THREE.MeshLambertMaterial({color:0x2f6fdc}),
+ board:new THREE.MeshLambertMaterial({color:0xe9e6dc}),frame:new THREE.MeshLambertMaterial({color:0x5a4a38}),
+ lever:new THREE.MeshLambertMaterial({color:0x3a3f4a}),knob:new THREE.MeshLambertMaterial({color:0xd03a3a}),
+ hit:new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}),
+ floor:new THREE.MeshLambertMaterial({color:0x1b2331}),wall:new THREE.MeshLambertMaterial({color:0x242d3d})
+};
+
+/* Umgebung */
+{
+  const items=[];const env=new THREE.Group();scene.add(env);
+  const fl=new THREE.Mesh(new THREE.CircleGeometry(9,40),M.floor);fl.rotation.x=-Math.PI/2;env.add(fl);
+  const wl=new THREE.Mesh(new THREE.PlaneGeometry(9,4),M.wall);wl.position.set(0,2,-2.45);env.add(wl);
+}
+/* Schaltbrett */
+const boardGroup=new THREE.Group();boardGroup.position.set(0,1.5,-2.0);boardGroup.scale.setScalar(0.85);scene.add(boardGroup);
+{
+  const it=[];
+  addBox(it,M.board,2.5,1.3,0.05,0,0,-0.025);
+  addBox(it,M.frame,2.62,0.06,0.09,0,0.68,-0.02);addBox(it,M.frame,2.62,0.06,0.09,0,-0.68,-0.02);
+  addBox(it,M.frame,0.06,1.42,0.09,1.28,0,-0.02);addBox(it,M.frame,0.06,1.42,0.09,-1.28,0,-0.02);
+  mergeStatic(boardGroup,it);
+}
+
+/* ============ Beschriftungs-Sprites (nur bei Änderung neu gezeichnet) ============ */
+function makeTag(){
+  const cv=document.createElement('canvas');cv.width=300;cv.height=120;const c=cv.getContext('2d');
+  const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false}));sp.scale.set(0.42,0.168,1);
+  let last='';
+  return {sprite:sp,set(l1,l2,col){const k=l1+'|'+l2+'|'+col;if(k===last)return;last=k;
+    c.clearRect(0,0,300,120);c.fillStyle='rgba(10,16,28,0.9)';rr(c,2,2,296,116,18);c.fill();
+    c.textAlign='center';c.textBaseline='alphabetic';c.fillStyle='#fff';c.font=F(42,true);c.fillText(l1,150,52);
+    c.fillStyle=col||'#9fd0ff';c.font=F(40);c.fillText(l2,150,102);tex.needsUpdate=true;},
+    dispose(){tex.dispose();sp.material.dispose();}};
+}
+const glowTex=(()=>{const cv=document.createElement('canvas');cv.width=cv.height=128;const c=cv.getContext('2d');
+  const g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgba(255,230,150,1)');g.addColorStop(0.35,'rgba(255,200,90,0.55)');g.addColorStop(1,'rgba(255,170,40,0)');
+  c.fillStyle=g;c.fillRect(0,0,128,128);const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;return t;})();
+const batTex=(()=>{const cv=document.createElement('canvas');cv.width=128;cv.height=256;const c=cv.getContext('2d');
+  c.fillStyle='#22304f';c.fillRect(0,0,128,256);c.fillStyle='#fff';c.textAlign='center';c.font=F(34,true);c.fillText('6 V',64,138);
+  c.fillStyle='#ff6b6b';c.font=F(60,true);c.fillText('+',64,70);c.fillStyle='#6aa8ff';c.fillText('−',64,225);
+  const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;return t;})();
+
+/* ============ Schaltung aufbauen ============ */
+const hitTargets=[];  // Raycast-Ziele des Bretts
+const dotGeo=new THREE.SphereGeometry(0.02,8,6),dotMat=new THREE.MeshBasicMaterial({color:0xffc83d});
+function disposeCirc(){
+  if(!circ)return;boardGroup.remove(circ.group);
+  circ.group.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material&&!Object.values(M).includes(o.material)&&o.material!==dotMat){if(o.material.map&&o.material.map!==glowTex&&o.material.map!==batTex)o.material.map.dispose();o.material.dispose();}});
+  circ=null;hitTargets.length=0;
+}
+function pointAt(w,s){
+  let i=1;while(i<w.cum.length-1&&w.cum[i]<s)i++;
+  const s0=w.cum[i-1],s1=w.cum[i],t=s1>s0?(s-s0)/(s1-s0):0,a=w.p[i-1],b=w.p[i];
+  return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+}
+function buildCircuit(st){
+  disposeCirc();
+  const def=CIRC[st.key],group=new THREE.Group(),items=[];
+  const C={group,levers:[],lamps:[],tags:{},wires:[],hover:null,def};
+  boardGroup.add(group);
+  /* Leitungen */
+  let ndots=0;
+  for(const w of def.wires){
+    const cum=[0];
+    for(let i=1;i<w.p.length;i++){const a=w.p[i-1],b=w.p[i];
+      const L=Math.hypot(b[0]-a[0],b[1]-a[1]);cum.push(cum[i-1]+L);
+      addBox(items,M.wire,L+0.022,0.022,0.014,(a[0]+b[0])/2,(a[1]+b[1])/2,0.02,Math.atan2(b[1]-a[1],b[0]-a[0]));}
+    const len=cum[cum.length-1],n=Math.floor(len/0.11)+1;
+    C.wires.push({p:w.p,cum,len,ids:w.i,n,start:ndots,off:0,active:true});ndots+=n;
+  }
+  /* Batterie */
+  addBox(items,M.sock,0.27,0.4,0.01,-1,0,0.005);
+  const bat=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.38,0.08),new THREE.MeshLambertMaterial({map:batTex}));bat.position.set(-1,0,0.05);group.add(bat);
+  addCyl(items,M.plus,0.03,0.05,-1,0.2,0.03);addCyl(items,M.minus,0.03,0.05,-1,-0.2,0.03);
+  const bt=makeTag();bt.sprite.position.set(-0.62,-0.17,0.2);group.add(bt.sprite);C.tags.bat=bt;
+  /* Bauteile */
+  for(const e of def.elems){
+    const tag=makeTag();C.tags[e.id]=tag;group.add(tag.sprite);
+    if(e.type==='sw'||e.type==='lamp'){
+      const pa=[e.cx-e.dir*H,e.cy],pb=[e.cx+e.dir*H,e.cy];
+      addCyl(items,M.post,0.026,0.06,pa[0],pa[1],0.035);addCyl(items,M.post,0.026,0.06,pb[0],pb[1],0.035);
+      tag.sprite.position.set(e.cx,e.cy+e.tag,0.3);
+      if(e.type==='sw'){
+        addBox(items,M.base,0.5,0.13,0.03,e.cx,e.cy,0.015);
+        const piv=new THREE.Group();piv.position.set(pa[0],pa[1],0.075);
+        const lv=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.03,0.025),M.lever);lv.position.x=0.2;piv.add(lv);
+        const kn=new THREE.Mesh(new THREE.SphereGeometry(0.035,10,8),M.knob);kn.position.x=0.4;piv.add(kn);
+        piv.scale.x=1;group.add(piv);
+        const closed=e.dir>0?0:Math.PI;
+        C.levers.push({id:e.id,piv,closedAng:closed,openAng:closed+e.dir*0.6,ang:closed+e.dir*0.6,get target(){return S.sw[e.id]?this.closedAng:this.openAng;}});
+        const hb=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.3,0.2),M.hit);hb.position.set(e.cx,e.cy,0.1);hb.userData={kind:'sw',id:e.id,vis:piv};group.add(hb);hitTargets.push(hb);
+      }else{
+        addCyl(items,M.sock,0.075,0.05,e.cx,e.cy,0.03,18);
+        addBox(items,M.wire,Math.abs(pa[0]-e.cx)-0.03,0.022,0.014,(pa[0]+e.cx)/2,e.cy,0.03);
+        addBox(items,M.wire,Math.abs(pb[0]-e.cx)-0.03,0.022,0.014,(pb[0]+e.cx)/2,e.cy,0.03);
+        const bulb=new THREE.Group();bulb.position.set(e.cx,e.cy,0.06);group.add(bulb);
+        const neck=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.04,0.06,12),M.sock);neck.rotation.x=Math.PI/2;neck.position.z=0.03;bulb.add(neck);
+        const glassMat=new THREE.MeshLambertMaterial({color:0xdfe9f5,transparent:true,opacity:0.38,emissive:0x000000,depthWrite:false});
+        const glass=new THREE.Mesh(new THREE.SphereGeometry(0.095,16,12),glassMat);glass.position.z=0.1;bulb.add(glass);
+        const fil=new THREE.Mesh(new THREE.SphereGeometry(0.045,12,10),new THREE.MeshBasicMaterial({color:0x303030}));fil.position.z=0.1;bulb.add(fil);
+        const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,opacity:0}));glow.position.z=0.12;bulb.add(glow);
+        const hb=new THREE.Mesh(new THREE.BoxGeometry(0.32,0.32,0.34),M.hit);hb.position.set(e.cx,e.cy,0.14);hb.userData={kind:'lamp',id:e.id,vis:bulb};group.add(hb);hitTargets.push(hb);
+        C.lamps.push({id:e.id,bulb,glassMat,filMat:fil.material,glow,out:0,lift:0});
+      }
+    }else if(e.type==='co'){
+      const pc=e.pc,pu=e.pu,pd=e.pd;
+      addBox(items,M.base,0.62,0.34,0.03,e.cx,e.cy,0.015);
+      for(const p of [pc,pu,pd])addCyl(items,M.post,0.026,0.06,p[0],p[1],0.035);
+      tag.sprite.position.set(e.cx,e.cy+e.tag,0.3);
+      const piv=new THREE.Group();piv.position.set(pc[0],pc[1],0.075);group.add(piv);
+      const angU=Math.atan2(pu[1]-pc[1],pu[0]-pc[0]),angD=Math.atan2(pd[1]-pc[1],pd[0]-pc[0]),len=Math.hypot(pu[0]-pc[0],pu[1]-pc[1]);
+      const lv=new THREE.Mesh(new THREE.BoxGeometry(len,0.03,0.025),M.lever);lv.position.x=len/2;piv.add(lv);
+      const kn=new THREE.Mesh(new THREE.SphereGeometry(0.035,10,8),M.knob);kn.position.x=len;piv.add(kn);
+      C.levers.push({id:e.id,piv,ang:S.co[e.id]===0?angU:angD,angU,angD,co:true,get target(){return S.co[e.id]===0?this.angU:this.angD;}});
+      const hb=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.42,0.2),M.hit);hb.position.set(e.cx,e.cy,0.1);hb.userData={kind:'co',id:e.id,vis:piv};group.add(hb);hitTargets.push(hb);
+    }
+  }
+  mergeStatic(group,items);
+  /* Stromfluss-Punkte (VERANSCHAULICHUNG) */
+  const dots=new THREE.InstancedMesh(dotGeo,dotMat,Math.max(1,ndots));dots.frustumCulled=false;group.add(dots);C.dots=dots;
+  circ=C;
+  for(let i=0;i<ndots;i++){tmpM.makeScale(0,0,0);dots.setMatrixAt(i,tmpM);}
+  C.wires.forEach(w=>w.active=false);
+}
+
+/* ============ Berechnung & Darstellung ============ */
+function recompute(){
+  const st=STEPS[S.step];if(!st)return;
+  sol=solve(circ.def);
+  const m=measure();
+  if(!S.done&&st.check(m)){S.done=true;haptic(0.8,60,2);dirty.q=true;}
+  dirty.info=true;
+  updateTags();
+}
+function updateTags(){
+  if(!circ)return;const def=circ.def;
+  circ.tags.bat.set('Batterie',`${fmt(VB)} V · ${fmt(sol.ib,2)} A`);
+  for(const e of def.elems){
+    const t=circ.tags[e.id];
+    if(e.type==='sw')t.set(e.id,S.sw[e.id]?'geschlossen':'offen',S.sw[e.id]?'#7ee787':'#ffb86b');
+    else if(e.type==='co')t.set(e.id,S.co[e.id]===0?'oben':'unten','#9fd0ff');
+    else{const L=S.lamp[e.id],r=sol.lamp[e.id];
+      if(L.tested)t.set(e.id,L.defect?'Faden DEFEKT':'Faden OK',L.defect?'#ff7b7b':'#7ee787');
+      else if(!L.screwed)t.set(e.id,'ausgeschraubt','#ffb86b');
+      else t.set(`${e.id} · ${fmt(r.U)} V`,`${fmt(r.I,2)} A`);}
+  }
+}
+const _m=new THREE.Matrix4(),_s=new THREE.Vector3(),_q=new THREE.Quaternion();
+function animateCircuit(dt){
+  if(!circ)return;
+  for(const lv of circ.levers){lv.ang+=(lv.target-lv.ang)*Math.min(1,dt*14);lv.piv.rotation.z=lv.ang;}
+  for(const l of circ.lamps){
+    const L=S.lamp[l.id],tg=sol.lamp[l.id].b;
+    l.out+=(tg-l.out)*Math.min(1,dt*10);
+    l.lift+=((L.screwed?0:1)-l.lift)*Math.min(1,dt*9);
+    l.bulb.position.z=0.06+l.lift*0.22;l.bulb.rotation.x=-l.lift*0.5;
+    l.filMat.color.setRGB(0.19+0.81*l.out,0.19+0.72*l.out,0.19+0.35*l.out);
+    if(L.defect)l.filMat.color.setRGB(0.12,0.08,0.06);
+    l.glassMat.emissive.setRGB(0.55*l.out,0.45*l.out,0.15*l.out);
+    l.glow.material.opacity=Math.min(1,l.out*1.2);l.glow.scale.setScalar(0.25+0.4*l.out);
+  }
+  /* Punkte */
+  let any=false;
+  for(const w of circ.wires){
+    let cur=0;for(const id of w.ids)cur+=Math.abs(sol.I[id]||0);
+    if(cur>0.004){
+      w.active=true;any=true;w.off=(w.off+(0.1+cur*1.1)*dt)%0.11;
+      for(let k=0;k<w.n;k++){const s=w.off+k*0.11;
+        if(s>w.len){_m.makeScale(0,0,0);}
+        else{const p=pointAt(w,s);_m.compose(_s.set(p[0],p[1],0.045),_q.identity(),one);}
+        circ.dots.setMatrixAt(w.start+k,_m);}
+    }else if(w.active){
+      w.active=false;any=true;
+      for(let k=0;k<w.n;k++){_m.makeScale(0,0,0);circ.dots.setMatrixAt(w.start+k,_m);}
+    }
+  }
+  if(any)circ.dots.instanceMatrix.needsUpdate=true;
+}
+
+/* ============ Panels (Canvas-Texturen, nur bei Änderung neu) ============ */
+const PANELS=[];
+function makePanel(name,wm,hm,ppm){
+  const cv=document.createElement('canvas');cv.width=Math.round(wm*ppm);cv.height=Math.round(hm*ppm);
+  const ctx=cv.getContext('2d');const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(wm,hm),new THREE.MeshBasicMaterial({map:tex,alphaTest:0.5,toneMapped:false}));
+  const p={name,cv,ctx,tex,mesh,w:cv.width,h:cv.height,wm,hm,buttons:[],hover:null};mesh.userData.panel=p;scene.add(mesh);PANELS.push(p);return p;
+}
+function panelBg(c,W,Hh,fill,stroke){c.clearRect(0,0,W,Hh);c.fillStyle=fill;rr(c,0,0,W,Hh,36);c.fill();c.strokeStyle=stroke;c.lineWidth=6;rr(c,3,3,W-6,Hh-6,34);c.stroke();}
+function button(p,id,label,x,y,w,h,o={}){
+  const c=p.ctx,en=o.enabled!==false,hov=p.hover===id&&en;
+  c.fillStyle=!en?'#1c2536':o.active?'#2563eb':hov?'#3b5b9a':o.primary?'#1d4ed8':'#26344f';
+  rr(c,x,y,w,h,18);c.fill();
+  c.strokeStyle=hov?'#fff':o.active?'#9cc2ff':'#4a5d82';c.lineWidth=hov?5:3;rr(c,x,y,w,h,18);c.stroke();
+  c.fillStyle=en?'#fff':'#6b7a96';c.font=F(o.fs||32,true);c.textAlign='center';c.textBaseline='middle';
+  if(o.lines){const L=wrapLines(c,label,w-40);const lh=(o.fs||32)*1.2,y0=y+h/2-(L.length-1)*lh/2;L.forEach((l,i)=>c.fillText(l,x+w/2,y0+i*lh));}
+  else c.fillText(label,x+w/2,y+h/2+2);
+  c.textAlign='left';c.textBaseline='top';
+  p.buttons.push({id,x,y,w,h,enabled:en});
+}
+const P={
+  info:makePanel('info',1.4,1.3,700),
+  q:makePanel('q',1.4,1.3,700),
+  help:makePanel('help',1.2,0.62,700),
+  perf:PERF?makePanel('perf',0.66,0.2,600):null
+};
+{
+  const place=(p,x,y,z,yawv,pitchv=0)=>{p.mesh.position.set(x,y,z);p.mesh.rotation.set(pitchv,yawv,0,'YXZ');};
+  place(P.info,-1.75,1.5,-1.25,Math.atan2(1.75,1.25));
+  place(P.q,1.75,1.5,-1.25,-Math.atan2(1.75,1.25));
+  place(P.help,0,0.8,-0.95,0,-0.85);
+  if(P.perf)place(P.perf,0,2.3,-1.6,0);
+}
+const mmss=s=>{s=Math.max(0,Math.floor(s));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');};
+const totalSecs=()=>(performance.now()-S.t0)/1000;
+
+function drawInfo(){
+  const p=P.info,c=p.ctx,W=p.w,Hh=p.h,pad=30,tw=W-2*pad;
+  panelBg(c,W,Hh,'#0e1a2e','#3b82f6');p.buttons=[];c.textBaseline='top';c.textAlign='left';
+  c.fillStyle='#8aa4c8';c.font=F(30);c.fillText('Schaltkreis-Labor',pad,16);c.textAlign='right';c.fillText('v'+VERSION,W-pad,16);c.textAlign='left';
+  if(S.finished){
+    c.fillStyle='#fff';c.font=F(44,true);c.fillText('Geschafft!',pad,60);
+    c.font=F(34);c.fillStyle='#d6e2f5';let y=130;
+    y=para(c,`Gesamtzeit ${mmss(totalSecs())} (Richtzeit 10:00). Rechts siehst du das Prüfprotokoll.`,pad,y,tw,46);
+    y+=20;c.fillStyle='#7ee787';c.font=F(34,true);c.fillText('Das hast du gelernt:',pad,y);y+=50;
+    c.fillStyle='#d6e2f5';c.font=F(32);
+    for(const t of ['Strom fließt nur im geschlossenen Kreis.','Reihe: ein Weg, fällt ein Bauteil aus, ist alles aus.','Parallel: jeder Zweig hat einen eigenen Weg.','Wechselschaltung: Licht von zwei Stellen.','Defekte Lampe: mit Prüfen finden, tauschen.'])y=para(c,'• '+t,pad,y,tw,42)+6;
+    button(p,'help','Hilfe',pad,Hh-90,200,64,{fs:30});
+    return;
+  }
+  const st=STEPS[S.step];
+  c.fillStyle='#fff';c.font=F(44,true);c.fillText(`Schritt ${S.step+1}/${STEPS.length} · ${st.title}`,pad,52);
+  const tot=totalSecs();c.font=F(30);c.fillStyle=tot>600?'#ffb86b':'#8aa4c8';c.fillText(`Zeit ${mmss(tot)} · Richtzeit 10:00`,pad,108);
+  c.fillStyle='#79b8ff';c.font=F(32,true);c.fillText('Aufgabe',pad,150);
+  c.fillStyle='#fff';c.font=F(34);let y=para(c,st.task,pad,190,tw,44,4);
+  y=Math.max(y,364);
+  c.font=F(32,true);
+  if(Date.now()<S.msgUntil){c.fillStyle='#ff9b9b';c.fillText(S.msg,pad,y);}
+  else if(S.done){c.fillStyle='#7ee787';c.fillText('✔ Aufgabe erledigt: Frage rechts beantworten',pad,y);}
+  else{c.fillStyle='#ffd479';c.fillText('○ Aufgabe offen',pad,y);}
+  y+=46;c.fillStyle='#d6e2f5';c.font=F(32);
+  if(sol)c.fillText(`Batterie ${fmt(VB)} V · Strom ${fmt(sol.ib,2)} A`,pad,y);
+  y+=46;
+  if(S.hintShown){c.fillStyle='#ffd479';c.font=F(30);y=para(c,'Hinweis: '+st.hint,pad,y,tw,38,3);}
+  const ky=Hh-340;
+  c.fillStyle='#7ee787';c.font=F(28,true);c.fillText('Kennzeichnung',pad,ky);
+  c.font=F(28);c.fillStyle='#b9c7de';let yy=para(c,'MODELL: '+st.model,pad,ky+34,tw,32,2);
+  yy=para(c,'VERANSCHAULICHUNG: '+st.viz,pad,yy+2,tw,32,2);
+  if(st.tools){
+    const bw=(tw-40)/3,by=Hh-165;
+    button(p,'tool:screw','Schrauben',pad,by,bw,64,{active:S.tool==='screw',fs:30});
+    button(p,'tool:test','Prüfen',pad+bw+20,by,bw,64,{active:S.tool==='test',fs:30});
+    button(p,'tool:swap','Tauschen',pad+2*(bw+20),by,bw,64,{active:S.tool==='swap',fs:30});
+  }
+  const bw2=(tw-40)/3,by2=Hh-90;
+  button(p,'hint','Hinweis',pad,by2,bw2,64,{fs:30});
+  button(p,'reset','Neu starten',pad+bw2+20,by2,bw2,64,{fs:30});
+  button(p,'help','Hilfe',pad+2*(bw2+20),by2,bw2,64,{fs:30});
+}
+function drawQ(){
+  const p=P.q,c=p.ctx,W=p.w,Hh=p.h,pad=30,tw=W-2*pad;
+  panelBg(c,W,Hh,'#0e1a2e','#a78bfa');p.buttons=[];c.textBaseline='top';c.textAlign='left';
+  if(S.finished){
+    c.fillStyle='#fff';c.font=F(42,true);c.fillText('Prüfprotokoll',pad,24);
+    c.font=F(30);c.fillStyle='#8aa4c8';c.fillText('Schritt',pad,90);c.fillText('Zeit',560,90);c.fillText('Fehler',700,90);c.fillText('Hinweise',830,90);
+    let y=134;
+    S.log.forEach((l,i)=>{c.fillStyle='#e6edf7';c.font=F(30);c.fillText(`${i+1}. ${l.title}`,pad,y);c.fillText(mmss(l.secs),560,y);
+      c.fillStyle=l.wrong+l.mistakes.length?'#ffb86b':'#7ee787';c.fillText(String(l.wrong+l.mistakes.length),730,y);
+      c.fillStyle='#e6edf7';c.fillText(String(l.hints),870,y);y+=56;});
+    c.fillStyle='#fff';c.font=F(32,true);c.fillText(`Gesamt ${mmss(totalSecs())}`,pad,y+10);
+    c.fillStyle='#8aa4c8';c.font=F(28);para(c,'Fehler = falsche Antworten + falsche Griffe (z. B. intakte Lampe getauscht).',pad,y+60,tw,34,3);
+    button(p,'download','Protokoll herunterladen (HTML)',pad,Hh-210,tw,86,{primary:true,fs:32});
+    button(p,'restart','Noch einmal von vorn',pad,Hh-110,tw,86,{fs:32});
+    return;
+  }
+  const st=STEPS[S.step];
+  c.fillStyle='#c4b5fd';c.font=F(32,true);c.fillText('Frage zum Schritt',pad,22);
+  if(!S.done){
+    c.fillStyle='#fff';c.font=F(38,true);let y=para(c,'Löse zuerst die Aufgabe am Schaltbrett.',pad,100,tw,50);
+    c.fillStyle='#b9c7de';c.font=F(32);para(c,'Wenn die Aufgabe erledigt ist, erscheint hier eine Frage dazu. Aufgabe und Hinweise stehen links.',pad,y+20,tw,42);
+    return;
+  }
+  c.fillStyle='#fff';c.font=F(34,true);const qy=para(c,st.q,pad,70,tw,42,4);
+  const oy=Math.max(qy+20,280);
+  st.opts.forEach((o,i)=>{
+    const y=oy+i*118,en=!S.answered||i===st.ok;
+    button(p,'opt:'+i,o,pad,y,tw,108,{lines:true,fs:30,enabled:en&&!S.wrongSel[i],primary:S.answered&&i===st.ok,active:S.answered&&i===st.ok});
+  });
+  c.font=F(30);const fy=oy+3*118+6;
+  if(S.feedback){c.fillStyle=S.answered?'#7ee787':'#ff9b9b';para(c,S.feedback,pad,fy,tw,38,4);}
+  if(S.answered)button(p,'next',S.step===STEPS.length-1?'Zum Protokoll →':'Weiter →',pad,Hh-100,tw,80,{primary:true,fs:34});
+}
+function drawHelp(){
+  const p=P.help,c=p.ctx,W=p.w,pad=26,tw=W-2*pad;
+  panelBg(c,W,p.h,'#0e1a2e','#34d399');p.buttons=[];c.textBaseline='top';c.textAlign='left';
+  c.fillStyle='#6ee7b7';c.font=F(34,true);c.fillText('Bedienung',pad,16);
+  c.fillStyle='#e6edf7';c.font=F(30);
+  let y=para(c,'Brille: Strahl auf Schalter, Lampe oder Knopf richten, Auslöser drücken. Stick links/rechts = drehen.',pad,62,tw,38);
+  y=para(c,'PC: klicken · Ziehen = umsehen · Mausrad = zoomen.',pad,y+6,tw,38);
+  button(p,'helpclose','Schild ausblenden',pad,p.h-84,tw,64,{fs:30});
+}
+function redraw(){
+  if(dirty.info){drawInfo();P.info.tex.needsUpdate=true;dirty.info=false;}
+  if(dirty.q){drawQ();P.q.tex.needsUpdate=true;dirty.q=false;}
+  if(dirty.help){drawHelp();P.help.tex.needsUpdate=true;dirty.help=false;}
+}
+
+/* ============ Aktionen ============ */
+function haptic(intensity,ms,times=1){
+  for(const c of ctrls){const gp=c.userData.input&&c.userData.input.gamepad;const a=gp&&gp.hapticActuators&&gp.hapticActuators[0];
+    if(a&&a.pulse){a.pulse(intensity,ms);if(times>1)setTimeout(()=>a.pulse(intensity,ms),ms+70);}}
+}
+function flash(msg,ms=3500){S.msg=msg;S.msgUntil=Date.now()+ms;dirty.info=true;setTimeout(()=>{dirty.info=true;},ms+50);}
+function actObj(o){
+  const k=o.userData.kind,id=o.userData.id,lg=S.log[S.step];
+  if(k==='sw'){S.sw[id]=!S.sw[id];haptic(0.5,40);}
+  else if(k==='co'){S.co[id]=1-S.co[id];haptic(0.5,40);}
+  else if(k==='lamp'){const L=S.lamp[id];
+    if(S.tool==='screw'){L.screwed=!L.screwed;haptic(0.5,40);}
+    else if(S.tool==='test'){L.tested=true;haptic(0.3,30);}
+    else if(S.tool==='swap'){
+      if(L.defect){L.defect=false;L.tested=false;L.screwed=true;haptic(0.7,60);}
+      else{lg.mistakes.push(`${id} war intakt und wurde getauscht`);haptic(1,150);flash(`${id} ist intakt. Erst prüfen!`);}
+    }}
+  recompute();
+}
+function panelAct(p,id){
+  const st=STEPS[S.step],lg=S.log[S.step];
+  if(id==='helpclose'){S.helpVisible=false;P.help.mesh.visible=false;}
+  else if(id==='help'){S.helpVisible=!S.helpVisible;P.help.mesh.visible=S.helpVisible;}
+  else if(id==='hint'){if(!S.hintShown){lg.hints++;}S.hintShown=true;dirty.info=true;}
+  else if(id==='reset'){lg.resets++;const keep=S.log;initStep(S.step);S.log=keep;}
+  else if(id.startsWith('tool:')){S.tool=id.slice(5);dirty.info=true;}
+  else if(id.startsWith('opt:')&&!S.answered){
+    const i=+id.slice(4);S.selected=i;
+    if(i===st.ok){S.answered=true;S.feedback='Richtig! '+st.why;haptic(0.8,60,2);}
+    else{S.wrongSel[i]=true;lg.wrong++;S.feedback='Nicht ganz. Überlege, welchen Weg der Strom nimmt, und versuche es noch einmal.';haptic(1,150);}
+    dirty.q=true;
+  }
+  else if(id==='next'){lg.secs=(performance.now()-S.stepT0)/1000;
+    if(S.step===STEPS.length-1){S.finished=true;P.help.mesh.visible=false;disposeCirc();dirty.info=dirty.q=true;}
+    else initStep(S.step+1);}
+  else if(id==='download')downloadLog();
+  else if(id==='restart'){location.reload();}
+}
+function downloadLog(){
+  const rows=S.log.map((l,i)=>`<tr><td>${i+1}. ${l.title}</td><td>${mmss(l.secs)}</td><td>${l.wrong}</td><td>${l.mistakes.length?l.mistakes.join('; '):'–'}</td><td>${l.hints}</td><td>${l.resets}</td></tr>`).join('');
+  const html=`<!DOCTYPE html><html lang="de"><meta charset="utf-8"><title>Prüfprotokoll Schaltkreis-Labor</title><style>body{font-family:sans-serif;margin:30px}td,th{border:1px solid #999;padding:6px 10px;text-align:left}table{border-collapse:collapse}</style><h1>Prüfprotokoll Schaltkreis-Labor v${VERSION}</h1><p>Datum: ${new Date().toLocaleString('de-DE')} · Gesamtzeit ${mmss(totalSecs())} (Richtzeit 10:00)</p><table><tr><th>Schritt</th><th>Zeit</th><th>Falsche Antworten</th><th>Falsche Griffe</th><th>Hinweise</th><th>Neustarts</th></tr>${rows}</table><p>Kennzeichnung: alle Werte MODELL (ideale 6-V-Quelle, Lampe 30 Ω); Stromrichtung VERANSCHAULICHUNG.</p></html>`;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download='pruefprotokoll-schaltkreis.html';document.body.appendChild(a);a.click();a.remove();
+}
+
+/* ============ Zeigen & Klicken (Controller-Strahl / Maus) ============ */
+const ray=new THREE.Raycaster();
+function targets(){return [...PANELS.filter(p=>p.mesh.visible&&p!==P.perf).map(p=>p.mesh),...(S.finished?[]:hitTargets)];}
+function pick(origin,dir){
+  ray.set(origin,dir);ray.far=12;
+  const hits=ray.intersectObjects(targets(),false);
+  for(const h of hits){
+    const o=h.object;
+    if(o.userData.panel){const p=o.userData.panel;if(!h.uv)continue;
+      const x=h.uv.x*p.w,y=(1-h.uv.y)*p.h;
+      const b=p.buttons.find(b=>b.enabled&&x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
+      if(b)return {kind:'btn',p,id:b.id,dist:h.distance,point:h.point};
+      return {kind:'none',dist:h.distance,point:h.point};
+    }
+    return {kind:'obj',o,dist:h.distance,point:h.point};
+  }
+  return null;
+}
+let hoverKey='',hoverObj=null;
+function setHover(h){
+  const key=h?(h.kind==='btn'?h.p.name+h.id:h.kind==='obj'?'o'+h.o.userData.id:''):'';
+  if(key===hoverKey)return;hoverKey=key;
+  for(const p of PANELS)if(p.hover){p.hover=null;if(p===P.info)dirty.info=true;else if(p===P.q)dirty.q=true;else if(p===P.help)dirty.help=true;}
+  if(hoverObj&&hoverObj.userData.vis)hoverObj.userData.vis.scale.setScalar(1);hoverObj=null;
+  if(h&&h.kind==='btn'){h.p.hover=h.id;if(h.p===P.info)dirty.info=true;else if(h.p===P.q)dirty.q=true;else if(h.p===P.help)dirty.help=true;haptic(0.15,15);}
+  if(h&&h.kind==='obj'){hoverObj=h.o;h.o.userData.vis.scale.setScalar(1.08);haptic(0.15,15);}
+  renderer.domElement.style.cursor=(h&&(h.kind==='btn'||h.kind==='obj'))?'pointer':'default';
+}
+function activate(h){
+  if(!h)return;
+  if(h.kind==='btn'){haptic(0.4,30);panelAct(h.p,h.id);}
+  else if(h.kind==='obj')actObj(h.o);
+}
+/* Controller */
+const ctrls=[];
+for(let i=0;i<2;i++){
+  const c=renderer.xr.getController(i);rig.add(c);ctrls.push(c);
+  c.addEventListener('connected',e=>{c.userData.input=e.data;});
+  c.addEventListener('disconnected',()=>{c.userData.input=null;});
+  const lg=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]);
+  const line=new THREE.Line(lg,new THREE.LineBasicMaterial({color:0x8be9ff}));line.scale.z=3;c.add(line);c.userData.line=line;
+  c.addEventListener('selectstart',()=>{if(!renderer.xr.isPresenting)return;activate(pickFrom(c));});
+}
+const _o=new THREE.Vector3(),_d=new THREE.Vector3(),_mat=new THREE.Matrix4();
+function pickFrom(c){c.updateMatrixWorld();_mat.identity().extractRotation(c.matrixWorld);_o.setFromMatrixPosition(c.matrixWorld);_d.set(0,0,-1).applyMatrix4(_mat);return pick(_o,_d);}
+/* Maus / Touch */
+const dom=renderer.domElement;let drag=null;
+const ndc=new THREE.Vector2();
+function pickMouse(ev){const r=dom.getBoundingClientRect();ndc.set(((ev.clientX-r.left)/r.width)*2-1,-((ev.clientY-r.top)/r.height)*2+1);
+  camera.updateMatrixWorld();ray.setFromCamera(ndc,camera);return pick(ray.ray.origin.clone(),ray.ray.direction.clone());}
+dom.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,moved:0};dom.setPointerCapture(e.pointerId);});
+dom.addEventListener('pointermove',e=>{
+  if(drag&&e.buttons){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;
+    if(drag.moved>6){yaw-=dx*0.004;pitch=Math.max(-0.9,Math.min(0.9,pitch-dy*0.004));}}
+  if(!renderer.xr.isPresenting)setHover(pickMouse(e));
+});
+dom.addEventListener('pointerup',e=>{if(drag&&drag.moved<=6&&!renderer.xr.isPresenting)activate(pickMouse(e));drag=null;});
+dom.addEventListener('wheel',e=>{e.preventDefault();camera.fov=Math.max(30,Math.min(100,camera.fov+e.deltaY*0.04));camera.updateProjectionMatrix();},{passive:false});
+addEventListener('keydown',e=>{if(e.key==='q'||e.key==='ArrowLeft')yaw+=Math.PI/6;if(e.key==='e'||e.key==='ArrowRight')yaw-=Math.PI/6;});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+if(!EYE&&innerWidth/innerHeight>1.2)camera.fov=85;
+camera.updateProjectionMatrix();
+
+/* ============ Hauptschleife ============ */
+let last=performance.now(),snapLock=false,secShown=-1,perfT=0,frames=0,fps=0;
+renderer.setAnimationLoop(()=>{
+  const now=performance.now(),dt=Math.min(0.1,(now-last)/1000);last=now;
+  frames++;perfT+=dt;if(perfT>=0.5){fps=Math.round(frames/perfT);frames=0;perfT=0;
+    if(P.perf){const c=P.perf.ctx;c.fillStyle='rgba(0,0,0,0.85)';c.fillRect(0,0,P.perf.w,P.perf.h);c.fillStyle='#7ee787';c.font=F(44,true);c.textBaseline='top';c.fillText(`${fps} fps · ${renderer.info.render.calls} Calls`,12,18);c.font=F(34);c.fillStyle='#ccc';c.fillText(`${Math.round(renderer.info.render.triangles/1000)}k Dreiecke`,12,76);P.perf.tex.needsUpdate=true;}}
+  if(renderer.xr.isPresenting){
+    const ses=renderer.xr.getSession();
+    for(const src of ses.inputSources){const gp=src.gamepad;if(gp&&gp.axes.length>=4){const x=gp.axes[2];
+      if(Math.abs(x)>0.7&&!snapLock){rig.rotation.y+=(x>0?-1:1)*Math.PI/6;snapLock=true;}else if(Math.abs(x)<0.3)snapLock=false;}}
+    for(const c of ctrls){if(!c.userData.input)continue;const h=pickFrom(c);
+      c.userData.line.scale.z=h?Math.max(0.1,h.dist):3;if(c===ctrls[0]||!hoverKey)setHover(h);}
+  }else{
+    camera.rotation.set(pitch,yaw,0,'YXZ');
+  }
+  const sec=Math.floor(totalSecs());if(sec!==secShown){secShown=sec;if(!S.finished)dirty.info=true;}
+  animateCircuit(dt);
+  redraw();
+  renderer.render(scene,camera);
+});
+
+/* ============ Start ============ */
+document.title=`Schaltkreis-Labor v${VERSION}`;
+initStep(Math.min(STEPS.length-1,Math.max(0,(+Q.get('step')||1)-1)));
+if(Q.get('help')==='0'){S.helpVisible=false;P.help.mesh.visible=false;}
+
+/* Testzugriff (?test=1) */
+if(TEST){
+  const proj=v=>{const r=dom.getBoundingClientRect();const p=v.clone().project(camera);return {x:r.left+(p.x+1)/2*r.width,y:r.top+(1-p.y)/2*r.height};};
+  window.__app={S,STEPS,get sol(){return sol;},camera,
+    objPos(id){camera.updateMatrixWorld();const o=hitTargets.find(h=>h.userData.id===id);return proj(o.getWorldPosition(new THREE.Vector3()));},
+    btnPos(panel,id){camera.updateMatrixWorld();const p=P[panel],b=p.buttons.find(b=>b.id===id);if(!b)return null;
+      const u=(b.x+b.w/2)/p.w,v=1-(b.y+b.h/2)/p.h;const w=new THREE.Vector3((u-0.5)*p.wm,(v-0.5)*p.hm,0);p.mesh.updateMatrixWorld();return proj(w.applyMatrix4(p.mesh.matrixWorld));},
+    btnIds(panel){return P[panel].buttons.map(b=>b.id);},
+    setView(y,p,f){yaw=y;pitch=p;if(f){camera.fov=f;camera.updateProjectionMatrix();}},
+    info(){return renderer.info.render;}
+  };
+}
+</script>
+</body>
+</html>
