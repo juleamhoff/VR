@@ -55,14 +55,14 @@ document.body.appendChild(renderer.domElement);document.body.appendChild(VRButto
 renderer.xr.addEventListener('sessionstart',()=>{renderer.xr.setFoveation(0.3);
   setTimeout(()=>{try{const xc=renderer.xr.getCamera();const v=new THREE.Vector3();xc.getWorldPosition(v);const head=v.y-VIEW.lift;if(head>0.5&&head<1.4){setLift(1.65-head);dirty.hud=true;}}catch(e){}},1500);});
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x3b2f24);
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.03,40);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.03,120);
 const rig=new THREE.Group();rig.add(camera);scene.add(rig);camera.position.set(0,1.45,0.15);
 let orbit=0,pitch=-0.5,look=0;const OD=0.8,PIV=new THREE.Vector3(0,0.741,-0.8);const VIEW={lift:0};
 function applyOrbit(){rig.rotation.y=orbit;rig.position.set(PIV.x+OD*Math.sin(orbit),VIEW.lift,PIV.z+OD*Math.cos(orbit));}
 function setLift(v){VIEW.lift=Math.max(-0.3,Math.min(1.1,Math.round(v*100)/100));}
 applyOrbit();
 {const pm=new THREE.PMREMGenerator(renderer);scene.environment=pm.fromScene(new RoomEnvironment(),0.04).texture;}
-scene.add(new THREE.HemisphereLight(0xfff1dd,0x6a5441,0.55));
+{const hl=new THREE.HemisphereLight(0xfff1dd,0x6a5441,0.55);hl.name='hemi';scene.add(hl);}
 const sun=new THREE.DirectionalLight(0xfff0dc,2.4);sun.position.set(1.2,2.8,0.9);sun.target.position.set(0,0.8,-0.8);scene.add(sun,sun.target);
 sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-1.5,right:1.5,top:1.5,bottom:-1.5,near:0.5,far:7});sun.shadow.bias=-0.0006;sun.shadow.normalBias=0.015;
 const shadowDirty=()=>{renderer.shadowMap.needsUpdate=true;};
@@ -100,13 +100,14 @@ const EVT=RAPIER.ActiveEvents.COLLISION_EVENTS;
 const qY=a=>({x:0,y:Math.sin(a/2),z:0,w:Math.cos(a/2)});
 const _Z=new THREE.Vector3(0,0,1);
 
-/* ================= Raum ================= */
+/* ================= Raum & Umgebung ================= */
+const ROOM=new THREE.Group();scene.add(ROOM);
 const TS=1.35,TABLE_Z=-0.8,TABLE_TOP=0.5488*TS,BH=0.03,BY=TABLE_TOP+BH;   // Brettoberkante
 const BOARD={x:0,y:BY,z:TABLE_Z};
 {
-  const floor=new THREE.Mesh(new THREE.PlaneGeometry(10,10),MAT.floor);floor.rotation.x=-Math.PI/2;floor.position.z=-1.5;floor.receiveShadow=true;scene.add(floor);
-  const back=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);back.position.set(0,2,-3.4);back.receiveShadow=true;scene.add(back);
-  for(const [x,ry] of [[-3.5,Math.PI/2],[3.5,-Math.PI/2]]){const w=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);w.position.set(x,2,-1.5);w.rotation.y=ry;scene.add(w);}
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(10,10),MAT.floor);floor.rotation.x=-Math.PI/2;floor.position.z=-1.5;floor.receiveShadow=true;ROOM.add(floor);
+  const back=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);back.position.set(0,2,-3.4);back.receiveShadow=true;ROOM.add(back);
+  for(const [x,ry] of [[-3.5,Math.PI/2],[3.5,-Math.PI/2]]){const w=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);w.position.set(x,2,-1.5);w.rotation.y=ry;ROOM.add(w);}
   // Spielbrett (Esche) auf dem Tisch
   const board=new THREE.Mesh(new THREE.BoxGeometry(1.5,BH,0.8),MAT.ash);board.position.set(0,TABLE_TOP+BH/2,TABLE_Z);board.receiveShadow=true;board.castShadow=true;scene.add(board);
   const bb=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,(TABLE_TOP+BH/2)*PS,TABLE_Z*PS));
@@ -123,8 +124,54 @@ const BOARD={x:0,y:BY,z:TABLE_Z};
   // Modelle (CC0, Poly Haven): Tisch und Regal; bei Fehler bleibt es beim Brett
   const gl=new GLTFLoader();
   gl.load('assets/models/WoodenTable_01/WoodenTable_01.gltf',g=>{const t=g.scene;t.scale.setScalar(TS);t.position.set(0,0,TABLE_Z);t.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.material.envMapIntensity=0.6;}});scene.add(t);shadowDirty();},undefined,e=>console.warn('Tisch fehlt',e));
-  gl.load('assets/models/Shelf_01/Shelf_01.gltf',g=>{const t=g.scene;t.scale.setScalar(1.0);t.position.set(-2.2,0,-3.1);t.rotation.y=0.25;t.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.material.envMapIntensity=0.6;}});scene.add(t);shadowDirty();},undefined,e=>console.warn('Regal fehlt',e));
+  gl.load('assets/models/Shelf_01/Shelf_01.gltf',g=>{const t=g.scene;t.scale.setScalar(1.0);t.position.set(-2.2,0,-3.1);t.rotation.y=0.25;t.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.material.envMapIntensity=0.6;}});ROOM.add(t);shadowDirty();},undefined,e=>console.warn('Regal fehlt',e));
 }
+
+
+/* ---- Umgebung: Wald / Himmel (alles prozedural, keine Downloads) ---- */
+const ENVS=['Wald','Himmel','Zimmer'];
+const FOREST=new THREE.Group(),SKYG=new THREE.Group();scene.add(FOREST,SKYG);
+function rng(seed){let s=seed;return()=>{s=(s*16807)%2147483647;return s/2147483647;};}
+function skyTex(stops,sun,seed,clouds,cloudCol){const cv=document.createElement('canvas');cv.width=1024;cv.height=512;const c=cv.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,512);stops.forEach(([p,col])=>g.addColorStop(p,col));c.fillStyle=g;c.fillRect(0,0,1024,512);
+  const rn=rng(seed);
+  if(sun){const sg=c.createRadialGradient(sun[0],sun[1],2,sun[0],sun[1],sun[2]);sg.addColorStop(0,'rgba(255,250,225,1)');sg.addColorStop(0.08,'rgba(255,240,190,0.95)');sg.addColorStop(1,'rgba(255,230,170,0)');c.fillStyle=sg;c.fillRect(0,0,1024,512);}
+  for(let i=0;i<clouds;i++){const cx=rn()*1024,cy=90+rn()*150,w=50+rn()*110;
+    for(let j=0;j<7;j++){const x=cx+(rn()-0.5)*w*1.6,y=cy+(rn()-0.5)*w*0.25,r=w*(0.3+rn()*0.35);const rg=c.createRadialGradient(x,y,1,x,y,r);rg.addColorStop(0,cloudCol+'0.95)');rg.addColorStop(0.6,cloudCol+'0.55)');rg.addColorStop(1,cloudCol+'0)');c.fillStyle=rg;c.beginPath();c.ellipse(x,y,r*1.3,r*0.6,0,0,Math.PI*2);c.fill();}}
+  const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;return t;}
+const SKY_TEX={
+  Wald:skyTex([[0,'#2f72c9'],[0.3,'#5b9fe3'],[0.47,'#bfe0f7'],[0.5,'#e4f3fb'],[1,'#e4f3fb']],[720,205,110],7,46,'rgba(255,255,255,'),
+  Himmel:skyTex([[0,'#27408f'],[0.3,'#7a62b8'],[0.44,'#f08a6a'],[0.5,'#ffd08a'],[1,'#ffd08a']],[600,235,150],11,60,'rgba(255,225,205,')};
+const sky=new THREE.Mesh(new THREE.SphereGeometry(90,40,20),new THREE.MeshBasicMaterial({map:SKY_TEX.Wald,side:THREE.BackSide,fog:false,depthWrite:false,toneMapped:false}));sky.position.set(0,0,TABLE_Z);sky.renderOrder=-10;SKYG.add(sky);
+function noiseTex(base,speck,n,rep,seed){const cv=document.createElement('canvas');cv.width=cv.height=256;const c=cv.getContext('2d');c.fillStyle=base;c.fillRect(0,0,256,256);const rn=rng(seed);
+  for(let i=0;i<n;i++){c.fillStyle=speck[(rn()*speck.length)|0];c.globalAlpha=0.25+rn()*0.4;const x=rn()*256,y=rn()*256,r=1+rn()*5;c.beginPath();c.ellipse(x,y,r,r*0.7,rn()*3,0,Math.PI*2);c.fill();}
+  const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rep,rep);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;}
+const GROUND_TEX={Wald:noiseTex('#5f9a45',['#4c8a39','#73ad52','#8cc065','#3f7a30'],2600,28,3),Himmel:noiseTex('#ffe3c4',['#ffd0a8','#fff4e6','#f6b79a','#ffffff'],700,10,5)};
+const ground=new THREE.Mesh(new THREE.CircleGeometry(85,48).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({map:GROUND_TEX.Wald,roughness:1,envMapIntensity:0.3}));ground.position.set(0,-0.001,TABLE_Z);ground.receiveShadow=true;SKYG.add(ground);
+{ // Wald: Bäume, Büsche, ferne Hügel (instanziert)
+  const rn=rng(42);const NT=90;
+  const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12,0.18,1,6).translate(0,0.5,0),new THREE.MeshStandardMaterial({color:0x6b4a2e,roughness:1,flatShading:true}),NT);
+  const cone=new THREE.InstancedMesh(new THREE.ConeGeometry(1,1.6,7).translate(0,0.8,0),new THREE.MeshStandardMaterial({roughness:1,flatShading:true,envMapIntensity:0.4}),NT*3);
+  const m4=new THREE.Matrix4(),qq=new THREE.Quaternion(),col=new THREE.Color();let ci=0;
+  for(let i=0;i<NT;i++){const a=rn()*Math.PI*2,r=3.6+Math.pow(rn(),0.8)*20,x=Math.cos(a)*r,z=TABLE_Z+Math.sin(a)*r,h=1.8+rn()*2.6,k=h/3;
+    m4.compose(new THREE.Vector3(x,0,z),qq.identity(),new THREE.Vector3(1,h*0.4,1));trunk.setMatrixAt(i,m4);
+    const base=0.1+rn()*0.12;
+    for(let l=0;l<3;l++){const rad=(1.15-l*0.28)*k*0.9,y=h*0.28+l*h*0.24;m4.compose(new THREE.Vector3(x,y,z),qq.setFromAxisAngle(new THREE.Vector3(0,1,0),rn()*6),new THREE.Vector3(rad,h*0.3,rad));cone.setMatrixAt(ci,m4);cone.setColorAt(ci,col.setHSL(0.31+rn()*0.04,0.45,base+l*0.035));ci++;}}
+  trunk.castShadow=false;FOREST.add(trunk,cone);
+  const NB=45,bush=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),new THREE.MeshStandardMaterial({roughness:1,flatShading:true}),NB);
+  for(let i=0;i<NB;i++){const a=rn()*Math.PI*2,r=2.6+rn()*9,s=0.3+rn()*0.5;m4.compose(new THREE.Vector3(Math.cos(a)*r,s*0.6,TABLE_Z+Math.sin(a)*r),qq.identity(),new THREE.Vector3(s*1.3,s,s*1.3));bush.setMatrixAt(i,m4);bush.setColorAt(i,col.setHSL(0.28+rn()*0.08,0.5,0.28+rn()*0.1));}
+  FOREST.add(bush);
+  for(let i=0;i<9;i++){const a=i/9*Math.PI*2+rn()*0.3,r=48+rn()*10;const h=new THREE.Mesh(new THREE.SphereGeometry(1,16,10),new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(0.33,0.3,0.32+rn()*0.08),roughness:1,flatShading:true,fog:true}));
+    h.position.set(Math.cos(a)*r,0,TABLE_Z+Math.sin(a)*r);h.scale.set(18+rn()*10,5+rn()*6,18+rn()*10);FOREST.add(h);}
+  // Blumen auf der Wiese
+  const NF=70,fl=new THREE.InstancedMesh(new THREE.SphereGeometry(0.05,6,5),new THREE.MeshStandardMaterial({roughness:0.8}),NF);
+  for(let i=0;i<NF;i++){const a=rn()*Math.PI*2,r=1.9+rn()*6;m4.compose(new THREE.Vector3(Math.cos(a)*r,0.06,TABLE_Z+Math.sin(a)*r),qq.identity(),new THREE.Vector3(1,1,1));fl.setMatrixAt(i,m4);fl.setColorAt(i,col.setHex([0xffd23a,0xff7aa8,0xffffff,0xb18cff][i%4]));}
+  FOREST.add(fl);
+}
+function setEnv(n){S.env=n;const z=n==='Zimmer';ROOM.visible=z;SKYG.visible=!z;FOREST.visible=n==='Wald';
+  if(!z){sky.material.map=SKY_TEX[n];sky.material.needsUpdate=true;ground.material.map=GROUND_TEX[n];ground.material.needsUpdate=true;}
+  scene.background=z?new THREE.Color(0x3b2f24):null;scene.fog=n==='Wald'?new THREE.Fog(0xdcecf6,22,85):n==='Himmel'?new THREE.Fog(0xffcf9c,12,70):null;
+  scene.getObjectByName('hemi').color.setHex(z?0xfff1dd:n==='Wald'?0xdff0ff:0xffd9bf);shadowDirty();dirty.hud=true;}
 
 /* ================= Audio ================= */
 let AC=null,master=null,noiseBuf=null,muted=false,roll=null;
@@ -313,7 +360,7 @@ const LEVELS=[
    ['start',-0.59,0.68,-0.17,0],['ramp',-0.466,0.544,-0.17,0],['ramp',-0.074,0.459,-0.17,0],['goalR',0.44,0.0,-0.17,0],
    ['start',0.59,0.68,0.17,0],['ramp',0.466,0.544,0.17,PI],['ramp',0.074,0.459,0.17,PI],['goalB',-0.44,0.0,0.17,0]]}
 ];
-const S={level:0,build:false,goals:0,done:{},msg:''};
+const S={level:0,build:false,goals:0,done:{},msg:'',env:'Wald'};
 function loadLevel(i){clearAll();S.level=i;S.levelDone=false;for(const [t,x,y,z,r] of LEVELS[i].pieces){const v=B(x,y,z);addPiece(t,v.x,v.y,v.z,r);}dirty.hud=true;shadowDirty();}
 function startPos(){const st=pieces.find(p=>p.type==='start');return st?st.pos.clone().add(new THREE.Vector3(0,0.03,0)):B(0,0.5,0);}
 
@@ -366,7 +413,7 @@ function panelBg(c,W,H,fill,stroke){c.clearRect(0,0,W,H);c.fillStyle=fill;rr(c,0
 function button(p,id,label,x,y,w,h,o={}){const c=p.ctx,hov=p.hover===id;
   c.fillStyle=hov?'#ffe3b3':o.active?'#e2a24a':o.fill||'#fffaf0';rr(c,x,y,w,h,22);c.fill();c.strokeStyle=hov?'#5a3a1a':(o.stroke||'#a77b45');c.lineWidth=hov?8:5;rr(c,x,y,w,h,22);c.stroke();
   c.fillStyle=o.color||'#4a2f17';c.font=F(o.fs||32,true);c.textAlign='center';c.textBaseline='middle';c.fillText(label,x+w/2,y+h/2+2);c.textAlign='left';c.textBaseline='top';p.buttons.push({id,x,y,w,h});}
-const P={hud:makePanel('hud',1.1,1.686,700),help:makePanel('help',1.0,1.25,700),perf:PERF?makePanel('perf',0.66,0.2,600):null};
+const P={hud:makePanel('hud',1.1,1.8,700),help:makePanel('help',1.0,1.25,700),perf:PERF?makePanel('perf',0.66,0.2,600):null};
 {const pl=(p,x,y,z,ry)=>{p.mesh.position.set(x,y,z);p.mesh.rotation.set(0,ry,0);};
  pl(P.hud,1.2,1.3,-0.85,-Math.atan2(1.2,0.85));pl(P.help,-1.2,1.3,-0.85,Math.atan2(1.2,0.85));if(P.perf)pl(P.perf,0,2.2,-1.2,0);}
 const dirty={hud:true,help:true};
@@ -385,13 +432,14 @@ function drawHud(){const p=P.hud,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
   if(S.build){const ks=['start','ramp','block','bell','funnel','curveL','curveR','spiral','seesaw','jump','domino','goal','goalB','goalR'];
     ks.forEach((k,i)=>button(p,'add:'+k,PIECES[k].label,pad+(i%4)*(bw4+15),618+Math.floor(i/4)*74,bw4,66,{fs:24,fill:k==='goalB'?'#dbe8fb':k==='goalR'?'#fbdcd8':undefined}));
     button(p,'dellast','Letztes löschen',pad,916,bw2,66,{fs:28});button(p,'delall','Alles leeren',pad+bw2+20,916,bw2,66,{fs:28});}
+  button(p,'env','Umgebung: '+S.env,pad,H-262,tw,66,{fs:28,fill:'#e7f4e0',stroke:'#4f8a3a'});
   button(p,'sound',muted?'Ton: AUS':'Ton: AN',pad,H-176,bw2,74,{fs:30});
   button(p,'exitvr','VR beenden',pad+bw2+20,H-176,bw2,74,{fs:30,fill:'#ffe1c4'});
   c.fillStyle='#8a6a48';c.font=F(26);c.fillText('Murmelbahn v'+VERSION+' · Texturen & Modelle: Poly Haven (CC0)',pad,H-86);}
 function drawHelp(){const p=P.help,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
   panelBg(c,W,H,'#fbf1de','#a77b45');p.buttons=[];c.textBaseline='top';c.textAlign='left';
   c.fillStyle='#6b3f17';c.font=F(48,true);c.fillText("So geht's",pad,22);c.fillStyle='#4a2f17';c.font=F(32);let y=96;
-  for(const t of ['1. „Murmel ▶“ lässt eine Murmel am Start los.','2. Murmel greifen: Strahl drauf, Auslöser halten, loslassen = fallen lassen oder werfen.','3. Triff das Ziel mit dem Stern!','4. Bauen: AN → Teile greifen, versetzen, loslassen. Mit den Knöpfen kommen neue Teile dazu: Kurven, Spirale, Wippe, Schanze, Dominos.','5. Farbige Ziele nehmen nur Murmeln der gleichen Farbe.','Tisch von allen Seiten: rechter Stick links/rechts oder „Drehen“. Zu tief? „Höher“ hebt dich an.','PC: ziehen = Tisch drehen · Shift+ziehen = umsehen (Tafeln) · Bild↑↓ = Höhe · Teil halten: R = drehen, ↑↓ = Höhe.'])y=para(c,t,pad,y,tw,42)+12;
+  for(const t of ['1. „Murmel ▶“ lässt eine Murmel am Start los.','2. Murmel greifen: Strahl drauf, Auslöser halten, loslassen = fallen lassen oder werfen.','3. Triff das Ziel mit dem Stern!','4. Bauen: AN → Teile greifen, versetzen, loslassen. Teil halten: Stick links/rechts = drehen, hoch/runter = Höhe. Mit den Knöpfen kommen neue Teile dazu: Kurven, Spirale, Wippe, Schanze, Dominos.','5. Farbige Ziele nehmen nur Murmeln der gleichen Farbe.','Tisch von allen Seiten: rechter Stick links/rechts oder „Drehen“. Zu tief? „Höher“ hebt dich an.','PC: ziehen = Tisch drehen · Shift+ziehen = umsehen (Tafeln) · Bild↑↓ = Höhe · Teil halten: R = drehen, ↑↓ = Höhe.'])y=para(c,t,pad,y,tw,42)+12;
   button(p,'helpclose','Schild ausblenden',pad,H-100,tw,76,{fs:30});}
 function redraw(){if(dirty.hud){drawHud();P.hud.tex.needsUpdate=true;dirty.hud=false;}if(dirty.help){drawHelp();P.help.tex.needsUpdate=true;dirty.help=false;}}
 function panelAct(id){
@@ -401,6 +449,7 @@ function panelAct(id){
   else if(id==='rotr')orbit-=Math.PI/6;
   else if(id==='up')setLift(VIEW.lift+0.1);
   else if(id==='down')setLift(VIEW.lift-0.1);
+  else if(id==='env')setEnv(ENVS[(ENVS.indexOf(S.env)+1)%ENVS.length]);
   else if(id==='sound'){muted=!muted;dirty.hud=true;}
   else if(id.startsWith('lvl')){S.build=false;loadLevel(+id.slice(3));}
   else if(id==='marble')spawnAtStarts();
@@ -429,16 +478,17 @@ const _wp=new THREE.Vector3(),_cq=new THREE.Quaternion(),_eu=new THREE.Euler();
 function grabMarble(m,holder){m.held=holder;m.target=m.mesh.position.clone();m.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);sfx.pop();haptic(0.4,30);}
 function releaseMarble(m,vel){m.held=null;m.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);const v=vel||new THREE.Vector3();m.body.setLinvel({x:v.x*PS,y:v.y*PS,z:v.z*PS},true);m.body.setAngvel({x:0,y:0,z:0},true);}
 function grabPiece(p,holder,hit){p.hold=holder;shadowDirty();
-  if(holder!=='mouse'){const c=holder;c.getWorldPosition(_wp);p.off=p.pos.clone().sub(_wp);c.getWorldQuaternion(_cq);p.yaw0=p.yaw;p.cy0=_eu.setFromQuaternion(_cq,'YXZ').y;}
+  if(holder!=='mouse'){const c=holder;c.getWorldPosition(_wp);p.off=p.pos.clone().sub(_wp);}
   else{p.off=new THREE.Vector3();p.planeY=p.pos.y;p.mouseOff=hit&&hit.point?new THREE.Vector3(p.pos.x-hit.point.x,0,p.pos.z-hit.point.z):new THREE.Vector3();}
   sfx.pop();haptic(0.4,30);}
 const snap=(v,s)=>Math.round(v/s)*s;
 function updatePieceHold(p){
-  if(p.hold!=='mouse'){const c=p.hold;c.getWorldPosition(_wp);c.getWorldQuaternion(_cq);const cy=_eu.setFromQuaternion(_cq,'YXZ').y;
-    movePiece(p,new THREE.Vector3(snap(_wp.x+p.off.x,0.02),Math.max(BY+0.03,snap(_wp.y+p.off.y,0.02)),snap(_wp.z+p.off.z,0.02)),snap(p.yaw0+(cy-p.cy0),Math.PI/12));}
+  if(p.hold!=='mouse'){const c=p.hold;c.getWorldPosition(_wp);
+    movePiece(p,new THREE.Vector3(snap(_wp.x+p.off.x,0.02),Math.max(BY+0.03,snap(_wp.y+p.off.y,0.02)),snap(_wp.z+p.off.z,0.02)),p.yaw);}
   else{ray.set(mouseRay.o,mouseRay.d);const t=(p.planeY-mouseRay.o.y)/mouseRay.d.y;if(t>0&&isFinite(t)){const q=mouseRay.o.clone().addScaledVector(mouseRay.d,t);
     movePiece(p,new THREE.Vector3(snap(q.x+p.mouseOff.x,0.02),p.planeY,snap(q.z+p.mouseOff.z,0.02)),p.yaw);}}
   shadowDirty();}
+function stickPiece(p,dx,dy){if(dx){p.yaw+=dx*Math.PI/12;movePiece(p,p.pos,p.yaw);sfx.pop();haptic(0.2,15);}if(dy)p.off.y+=dy*0.02;shadowDirty();}
 function releasePiece(p){p.hold=null;shadowDirty();sfx.pop();}
 const _o=new THREE.Vector3(),_dd=new THREE.Vector3(),_mt=new THREE.Matrix4();
 function pickFrom(c){c.updateMatrixWorld();_mt.identity().extractRotation(c.matrixWorld);_o.setFromMatrixPosition(c.matrixWorld);_dd.set(0,0,-1).applyMatrix4(_mt);return pick(_o,_dd);}
@@ -475,7 +525,7 @@ addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updat
 if(innerWidth/innerHeight>1.2)camera.fov=75;camera.updateProjectionMatrix();
 
 /* ================= Hauptschleife ================= */
-let last=performance.now(),snapLock=false,perfT=0,frames=0,fps=0;const _cw=new THREE.Vector3();
+const snapLocks=[];let last=performance.now(),perfT=0,frames=0,fps=0;const _cw=new THREE.Vector3();
 function frame(){
   const now=performance.now(),dt=Math.min(0.05,(now-last)/1000);last=now;const time=now/1000;
   frames++;perfT+=dt;if(perfT>=0.5){fps=Math.round(frames/perfT);frames=0;perfT=0;
@@ -483,7 +533,10 @@ function frame(){
   applyOrbit();
   if(renderer.xr.isPresenting){
     const ses=renderer.xr.getSession();
-    for(const src of ses.inputSources){const gp=src.gamepad;if(gp&&gp.axes.length>=4){const x=gp.axes[2];if(Math.abs(x)>0.7&&!snapLock){orbit+=(x>0?-1:1)*Math.PI/6;snapLock=true;}else if(Math.abs(x)<0.3)snapLock=false;}}
+    const heldP=ctrls.map(c=>c.userData.held&&c.userData.held.p).find(Boolean);
+    ses.inputSources.forEach((src,si)=>{const gp=src.gamepad;if(!gp||gp.axes.length<4)return;const x=gp.axes[2],y=gp.axes[3];const lk=(snapLocks[si]||(snapLocks[si]={x:false,y:false}));
+      if(Math.abs(x)>0.7&&!lk.x){lk.x=true;if(heldP)stickPiece(heldP,x>0?1:-1,0);else orbit+=(x>0?-1:1)*Math.PI/6;}else if(Math.abs(x)<0.3)lk.x=false;
+      if(Math.abs(y)>0.7&&!lk.y){lk.y=true;if(heldP)stickPiece(heldP,0,y<0?1:-1);}else if(Math.abs(y)<0.3)lk.y=false;});
     for(const c of ctrls){if(!c.userData.input)continue;c.getWorldPosition(_cw);const hs=c.userData.hist;hs.push({t:now,p:_cw.clone()});while(hs.length>2&&now-hs[0].t>120)hs.shift();
       if(hs.length>=2){const a=hs[0],b=hs[hs.length-1],ddt=(b.t-a.t)/1000;if(ddt>0.02)c.userData.vel.copy(b.p).sub(a.p).multiplyScalar(1/ddt).clampLength(0,4);}
       const hd=c.userData.held;
@@ -501,6 +554,7 @@ renderer.setAnimationLoop(frame);
 
 /* ================= Start ================= */
 document.title=`Murmelbahn v${VERSION}`;
+setEnv(ENVS.includes(Q.get('env'))?Q.get('env'):'Wald');
 loadLevel(Math.min(LEVELS.length-1,Math.max(0,(+Q.get('level')||1)-1)));
 if(Q.get('help')==='0')P.help.mesh.visible=false;
 renderer.shadowMap.needsUpdate=true;
@@ -508,7 +562,7 @@ document.getElementById('load').style.display='none';
 if(TEST){
   const proj=v=>{const r=dom.getBoundingClientRect();const p=v.clone().project(camera);return {x:r.left+(p.x+1)/2*r.width,y:r.top+(1-p.y)/2*r.height};};
   window.__app={S,pieces,marbles,world,camera,PS,BY,
-    loadLevel,movePiece,addPiece,clearAll,B,spawnAtStarts,spawnMarble:()=>spawnMarble(startPos()),
+    loadLevel,setEnv,movePiece,addPiece,clearAll,B,spawnAtStarts,spawnMarble:()=>spawnMarble(startPos()),
     marblePos(i=0){camera.updateMatrixWorld();const m=marbles[i];return m?proj(m.mesh.position):null;},
     piecePos(type){camera.updateMatrixWorld();const p=pieces.find(p=>p.type===type);return p?proj(p.group.position.clone().add(new THREE.Vector3(0,0.02,0))):null;},
     btnPos(panel,id){camera.updateMatrixWorld();const p=P[panel],b=p.buttons.find(b=>b.id===id);if(!b)return null;const u=(b.x+b.w/2)/p.w,v=1-(b.y+b.h/2)/p.h;const w=new THREE.Vector3((u-0.5)*p.wm,(v-0.5)*p.hm,0);p.mesh.updateMatrixWorld();return proj(w.applyMatrix4(p.mesh.matrixWorld));},
