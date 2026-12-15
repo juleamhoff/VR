@@ -10,6 +10,12 @@ html,body{margin:0;height:100%;background:#2a2118;overflow:hidden;font-family:sy
 canvas{display:block}
 #err{position:fixed;left:0;top:0;right:0;background:#a00;color:#fff;padding:6px 10px;font-size:13px;display:none;z-index:9;white-space:pre-wrap}
 #ver{position:fixed;left:8px;bottom:6px;color:#c9b79c;font-size:12px;z-index:2;pointer-events:none}
+#ph{position:fixed;left:8px;top:8px;z-index:3;font:14px system-ui,sans-serif;color:#2a1d12}
+#phb{background:#fff4dd;border:2px solid #a77b45;border-radius:10px;padding:6px 10px;cursor:pointer;font:600 14px system-ui}
+#ph .phl{display:none;margin-top:6px;background:#fff4dd;border:2px solid #a77b45;border-radius:10px;padding:8px 10px;min-width:250px}
+#ph.open .phl{display:block}
+.phr{display:flex;align-items:center;gap:6px;margin:5px 0}.phr span{flex:1}.phr button{background:#fff;border:1px solid #a77b45;border-radius:7px;padding:4px 9px;cursor:pointer}
+.phn{font-size:12px;color:#6b5238;margin-top:6px;max-width:250px}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#f3e6cf;font-size:26px;background:#2a2118;z-index:5}
 </style>
 <script type="importmap">
@@ -20,6 +26,7 @@ canvas{display:block}
 </head>
 <body>
 <div id="err"></div>
+<div id="ph"><button id="phb">🖼 Wandbilder</button><div class="phl"><b>Bilder im Zimmer</b><div class="phn">Fotos bleiben nur in diesem Browser auf deinem Gerät und werden nicht hochgeladen. Sichtbar in der Umgebung „Zimmer“.</div></div></div>
 <div id="load">Murmelbahn wird aufgebaut …</div>
 <div id="ver">Murmelbahn v0.3 · Murmel anklicken und ziehen · ?perf=1 Leistungsanzeige</div>
 <script type="module">
@@ -110,18 +117,42 @@ const BOARD={x:0,y:BY,z:TABLE_Z};
   for(const [x,ry] of [[-3.5,Math.PI/2],[3.5,-Math.PI/2]]){const w=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);w.position.set(x,2,-1.5);w.rotation.y=ry;ROOM.add(w);}
   { // Wand hinter dir
     const fw=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);fw.position.set(0,2,2.4);fw.rotation.y=Math.PI;ROOM.add(fw);}
-  // Wandbilder im goldenen Rahmen (optional: assets/photos/bild1..4.jpg; fehlen sie, bleibt die Wand leer)
-  const FRAME_GOLD=new THREE.MeshStandardMaterial({color:0xf0c04a,metalness:0.75,roughness:0.35,emissive:0x6b4a10,emissiveIntensity:0.55,envMapIntensity:1.2});
-  const hang=(file,x,y,z,ry)=>TL.load('assets/photos/'+file,tex=>{tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
-    const ph=1.1,pw=ph*tex.image.width/tex.image.height,fr=0.07,mt=0.05,g=new THREE.Group();
-    const cream=new THREE.MeshStandardMaterial({color:0xf3ead6,roughness:0.9}),back=new THREE.MeshStandardMaterial({color:0x2a1d12,roughness:1});
-    const W=pw+2*(mt+fr),H=ph+2*(mt+fr);
-    g.add(mesh(boxG(W,H,0.03),back,0,0,0.015));
-    const mat=new THREE.Mesh(new THREE.PlaneGeometry(pw+2*mt,ph+2*mt),cream);mat.position.z=0.031;g.add(mat);
-    const pic=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),new THREE.MeshBasicMaterial({map:tex,color:0xe8e8e8,toneMapped:false}));pic.position.z=0.033;g.add(pic);
-    for(const [bw,bh,bx,by] of [[W,fr,0,(H-fr)/2],[W,fr,0,-(H-fr)/2],[fr,H-2*fr,(W-fr)/2,0],[fr,H-2*fr,-(W-fr)/2,0]]){const b=mesh(boxG(bw,bh,0.05),FRAME_GOLD,bx,by,0.035);b.castShadow=false;g.add(b);}
-    g.position.set(x,y,z);g.rotation.y=ry;ROOM.add(g);},undefined,()=>{});
-  hang('bild1.jpg',0,1.75,-3.38,0);hang('bild2.jpg',-3.48,1.75,-0.8,Math.PI/2);hang('bild3.jpg',3.48,1.75,-0.8,-Math.PI/2);hang('bild4.jpg',0,1.75,2.38,Math.PI);
+  // Wandbilder im goldenen Rahmen: eigene Fotos, nur lokal im Browser gespeichert (IndexedDB), nie hochgeladen
+  globalThis.__FRAME_GOLD=new THREE.MeshStandardMaterial({color:0xf0c04a,metalness:0.75,roughness:0.35,emissive:0x6b4a10,emissiveIntensity:0.55,envMapIntensity:1.2});
+}
+const FRAME_GOLD=globalThis.__FRAME_GOLD;
+{const fill=new THREE.DirectionalLight(0xfff4e6,1.3);fill.position.set(0.5,2.5,-3.2);fill.target.position.set(0,1,1.5);ROOM.add(fill,fill.target);}
+const PHOTO_SLOTS=[[0,1.75,-3.38,0,'Rückwand'],[-3.48,1.75,-0.8,Math.PI/2,'Linke Wand'],[3.48,1.75,-0.8,-Math.PI/2,'Rechte Wand'],[0,1.75,2.38,Math.PI,'Hinter dir']];
+const photoFrames=[null,null,null,null];
+function makeFrame(tex){const ph=1.1,pw=ph*tex.image.width/tex.image.height,fr=0.07,mt=0.05,g=new THREE.Group();
+  const cream=new THREE.MeshStandardMaterial({color:0xf3ead6,roughness:0.9}),back=new THREE.MeshStandardMaterial({color:0x2a1d12,roughness:1});
+  const W=pw+2*(mt+fr),H=ph+2*(mt+fr);
+  g.add(mesh(boxG(W,H,0.03),back,0,0,0.015));
+  const mat=new THREE.Mesh(new THREE.PlaneGeometry(pw+2*mt,ph+2*mt),cream);mat.position.z=0.031;g.add(mat);
+  const pic=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),new THREE.MeshBasicMaterial({map:tex,color:0xe8e8e8,toneMapped:false}));pic.position.z=0.033;g.add(pic);
+  for(const [bw,bh,bx,by] of [[W,fr,0,(H-fr)/2],[W,fr,0,-(H-fr)/2],[fr,H-2*fr,(W-fr)/2,0],[fr,H-2*fr,-(W-fr)/2,0]]){const b=mesh(boxG(bw,bh,0.05),FRAME_GOLD,bx,by,0.035);b.castShadow=false;g.add(b);}
+  return g;}
+function showPhoto(i,canvas){const old=photoFrames[i];if(old){ROOM.remove(old);old.traverse(o=>{if(o.material&&o.material.map)o.material.map.dispose();});photoFrames[i]=null;}
+  if(!canvas)return;const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
+  const g=makeFrame(tex),[x,y,z,ry]=PHOTO_SLOTS[i];g.position.set(x,y,z);g.rotation.y=ry;ROOM.add(g);photoFrames[i]=g;}
+/* lokale Speicherung */
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('murmelbahn',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+async function dbGet(k){try{const d=await idb();return await new Promise(res=>{const q=d.transaction('photos').objectStore('photos').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null);});}catch(e){return null;}}
+async function dbSet(k,v){try{const d=await idb();await new Promise(res=>{const t=d.transaction('photos','readwrite'),st=t.objectStore('photos');if(v)st.put(v,k);else st.delete(k);t.oncomplete=res;t.onerror=res;});}catch(e){}}
+function blobToCanvas(blob){return new Promise((res,rej)=>{const url=URL.createObjectURL(blob),im=new Image();im.onload=()=>{const sc=Math.min(1,1024/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=Math.round(im.width*sc);cv.height=Math.round(im.height*sc);cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);URL.revokeObjectURL(url);res(cv);};im.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Bild nicht lesbar'));};im.src=url;});}
+async function setPhoto(i,file){const cv=await blobToCanvas(file);showPhoto(i,cv);const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.85));await dbSet('slot'+i,blob);}
+async function clearPhoto(i){showPhoto(i,null);await dbSet('slot'+i,null);}
+async function loadPhotos(){for(let i=0;i<4;i++){const b=await dbGet('slot'+i);if(b){try{showPhoto(i,await blobToCanvas(b));}catch(e){}}}}
+{const box=document.getElementById('ph');
+  PHOTO_SLOTS.forEach((sl,i)=>{const row=document.createElement('div');row.className='phr';row.innerHTML=`<span>${sl[4]}</span>`;
+    const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.id='phf'+i;inp.style.display='none';
+    inp.onchange=async()=>{if(inp.files[0]){try{await setPhoto(i,inp.files[0]);}catch(e){showErr(e.message);}inp.value='';}};
+    const b1=document.createElement('button');b1.textContent='Wählen';b1.onclick=()=>inp.click();
+    const b2=document.createElement('button');b2.textContent='✕';b2.title='Entfernen';b2.onclick=()=>clearPhoto(i);
+    row.append(inp,b1,b2);box.querySelector('.phl').append(row);});
+  document.getElementById('phb').onclick=()=>box.classList.toggle('open');}
+loadPhotos();
+{
   // Spielbrett (Esche) auf dem Tisch
   const board=new THREE.Mesh(new THREE.BoxGeometry(1.5,BH,0.8),MAT.ash);board.position.set(0,TABLE_TOP+BH/2,TABLE_Z);board.receiveShadow=true;board.castShadow=true;scene.add(board);
   const bb=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,(TABLE_TOP+BH/2)*PS,TABLE_Z*PS));
@@ -581,7 +612,7 @@ document.getElementById('load').style.display='none';
 if(TEST){
   const proj=v=>{const r=dom.getBoundingClientRect();const p=v.clone().project(camera);return {x:r.left+(p.x+1)/2*r.width,y:r.top+(1-p.y)/2*r.height};};
   window.__app={S,pieces,marbles,world,camera,PS,BY,
-    loadLevel,setEnv,movePiece,addPiece,clearAll,B,spawnAtStarts,spawnMarble:()=>spawnMarble(startPos()),
+    loadLevel,setEnv,photoFrames,movePiece,addPiece,clearAll,B,spawnAtStarts,spawnMarble:()=>spawnMarble(startPos()),
     marblePos(i=0){camera.updateMatrixWorld();const m=marbles[i];return m?proj(m.mesh.position):null;},
     piecePos(type){camera.updateMatrixWorld();const p=pieces.find(p=>p.type===type);return p?proj(p.group.position.clone().add(new THREE.Vector3(0,0.02,0))):null;},
     btnPos(panel,id){camera.updateMatrixWorld();const p=P[panel],b=p.buttons.find(b=>b.id===id);if(!b)return null;const u=(b.x+b.w/2)/p.w,v=1-(b.y+b.h/2)/p.h;const w=new THREE.Vector3((u-0.5)*p.wm,(v-0.5)*p.hm,0);p.mesh.updateMatrixWorld();return proj(w.applyMatrix4(p.mesh.matrixWorld));},
