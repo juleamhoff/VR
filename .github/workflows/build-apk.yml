@@ -2,7 +2,7 @@ name: APK für Meta Quest bauen
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   workflow_dispatch:
 
 env:
@@ -22,6 +22,8 @@ jobs:
           java-version: "17"
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       - name: Android-SDK-Teile installieren
         run: |
