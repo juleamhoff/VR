@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Murmelbahn v0.1</title>
+<title>Murmelbahn v0.2</title>
 <meta name="claude:search" content="Realistische 3D-Murmelbahn mit Holzbausteinen und Glasmurmeln, spielbar am Bildschirm und in VR auf Meta Quest. Drei fertige Level mit Rampen, Glocke, Trichter und Ziel, dazu ein Baumodus zum Versetzen und Neubauen der Bahn. Echte Physik, Holztisch und Regal. Murmelspiel, Kugelbahn, Holzspielzeug.">
 <style>
 html,body{margin:0;height:100%;background:#2a2118;overflow:hidden;font-family:system-ui,sans-serif}
@@ -21,7 +21,7 @@ canvas{display:block}
 <body>
 <div id="err"></div>
 <div id="load">Murmelbahn wird aufgebaut …</div>
-<div id="ver">Murmelbahn v0.1 · Murmel anklicken und ziehen · ?perf=1 Leistungsanzeige</div>
+<div id="ver">Murmelbahn v0.2 · Murmel anklicken und ziehen · ?perf=1 Leistungsanzeige</div>
 <script type="module">
 import * as THREE from 'three';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
@@ -29,7 +29,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.12.0/rapier.es.js';
 
-const VERSION='0.1';
+const VERSION='0.2';
 const Q=new URLSearchParams(location.search);
 const PERF=Q.get('perf')==='1',TEST=Q.get('test')==='1';
 window.__errors=[];
@@ -51,11 +51,15 @@ renderer.xr.setFramebufferScaleFactor(1.0);renderer.xr.setFoveation(0.3);
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.0;
 document.body.appendChild(renderer.domElement);document.body.appendChild(VRButton.createButton(renderer));
-renderer.xr.addEventListener('sessionstart',()=>renderer.xr.setFoveation(0.3));
+renderer.xr.addEventListener('sessionstart',()=>{renderer.xr.setFoveation(0.3);
+  setTimeout(()=>{try{const xc=renderer.xr.getCamera();const v=new THREE.Vector3();xc.getWorldPosition(v);const head=v.y-VIEW.lift;if(head>0.5&&head<1.4){setLift(1.65-head);dirty.hud=true;}}catch(e){}},1500);});
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x3b2f24);
 const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.03,40);
 const rig=new THREE.Group();rig.add(camera);scene.add(rig);camera.position.set(0,1.45,0.15);
-let yaw=0,pitch=-0.5;
+let orbit=0,pitch=-0.5,look=0;const OD=0.8,PIV=new THREE.Vector3(0,0.741,-0.8);const VIEW={lift:0};
+function applyOrbit(){rig.rotation.y=orbit;rig.position.set(PIV.x+OD*Math.sin(orbit),VIEW.lift,PIV.z+OD*Math.cos(orbit));}
+function setLift(v){VIEW.lift=Math.max(-0.3,Math.min(1.1,Math.round(v*100)/100));}
+applyOrbit();
 {const pm=new THREE.PMREMGenerator(renderer);scene.environment=pm.fromScene(new RoomEnvironment(),0.04).texture;}
 scene.add(new THREE.HemisphereLight(0xfff1dd,0x6a5441,0.55));
 const sun=new THREE.DirectionalLight(0xfff0dc,2.4);sun.position.set(1.2,2.8,0.9);sun.target.position.set(0,0.8,-0.8);scene.add(sun,sun.target);
@@ -271,14 +275,14 @@ const PANELS=[];
 function makePanel(name,wm,hm,ppm){const cv=document.createElement('canvas');cv.width=Math.round(wm*ppm);cv.height=Math.round(hm*ppm);const ctx=cv.getContext('2d');
   const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;
   const m=new THREE.Mesh(new THREE.PlaneGeometry(wm,hm),new THREE.MeshBasicMaterial({map:tex,alphaTest:0.5,toneMapped:false}));
-  const p={name,cv,ctx,tex,mesh:m,w:cv.width,h:cv.height,wm,hm,buttons:[],hover:null};m.userData.panel=p;scene.add(m);PANELS.push(p);return p;}
+  const p={name,cv,ctx,tex,mesh:m,w:cv.width,h:cv.height,wm,hm,buttons:[],hover:null};m.userData.panel=p;rig.add(m);PANELS.push(p);return p;}
 function panelBg(c,W,H,fill,stroke){c.clearRect(0,0,W,H);c.fillStyle=fill;rr(c,0,0,W,H,40);c.fill();c.strokeStyle=stroke;c.lineWidth=10;rr(c,5,5,W-10,H-10,36);c.stroke();}
 function button(p,id,label,x,y,w,h,o={}){const c=p.ctx,hov=p.hover===id;
   c.fillStyle=hov?'#ffe3b3':o.active?'#e2a24a':o.fill||'#fffaf0';rr(c,x,y,w,h,22);c.fill();c.strokeStyle=hov?'#5a3a1a':(o.stroke||'#a77b45');c.lineWidth=hov?8:5;rr(c,x,y,w,h,22);c.stroke();
   c.fillStyle=o.color||'#4a2f17';c.font=F(o.fs||32,true);c.textAlign='center';c.textBaseline='middle';c.fillText(label,x+w/2,y+h/2+2);c.textAlign='left';c.textBaseline='top';p.buttons.push({id,x,y,w,h});}
-const P={hud:makePanel('hud',1.1,1.3,700),help:makePanel('help',1.0,1.0,700),perf:PERF?makePanel('perf',0.66,0.2,600):null};
+const P={hud:makePanel('hud',1.1,1.5,700),help:makePanel('help',1.0,1.0,700),perf:PERF?makePanel('perf',0.66,0.2,600):null};
 {const pl=(p,x,y,z,ry)=>{p.mesh.position.set(x,y,z);p.mesh.rotation.set(0,ry,0);};
- pl(P.hud,1.2,1.4,-0.85,-Math.atan2(1.2,0.85));pl(P.help,-1.2,1.4,-0.85,Math.atan2(1.2,0.85));if(P.perf)pl(P.perf,0,2.2,-1.2,0);}
+ pl(P.hud,1.2,1.3,-0.85,-Math.atan2(1.2,0.85));pl(P.help,-1.2,1.3,-0.85,Math.atan2(1.2,0.85));if(P.perf)pl(P.perf,0,2.2,-1.2,0);}
 const dirty={hud:true,help:true};
 function drawHud(){const p=P.hud,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
   panelBg(c,W,H,'#fbf1de','#a77b45');p.buttons=[];c.textBaseline='top';c.textAlign='left';
@@ -291,21 +295,26 @@ function drawHud(){const p=P.hud,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
   button(p,'marble','Murmel ▶',pad,272,bw2,86,{fill:'#d8f0d0',stroke:'#3a8f3a',fs:34});
   button(p,'clear','Murmeln weg',pad+bw2+20,272,bw2,86,{fs:32});
   button(p,'build',S.build?'Bauen: AN':'Bauen: AUS',pad,376,tw,78,{active:S.build,fs:34});
+  {const bw4=(tw-45)/4;[['rotl','⟲ Drehen'],['rotr','Drehen ⟳'],['up','▲ Höher'],['down','▼ Tiefer']].forEach(([id,l],i)=>button(p,id,l,pad+i*(bw4+15),470,bw4,78,{fs:25,fill:'#e9f0fb',stroke:'#4a6fa5'}));}
   if(S.build){const bw=(tw-30)/3;const ks=['start','ramp','block','bell','funnel','goal'];
-    ks.forEach((k,i)=>button(p,'add:'+k,'+ '+PIECES[k].label,pad+(i%3)*(bw+15),472+Math.floor(i/3)*84,bw,74,{fs:28}));
-    button(p,'dellast','Letztes löschen',pad,650,bw2,74,{fs:28});button(p,'delall','Alles leeren',pad+bw2+20,650,bw2,74,{fs:28});}
+    ks.forEach((k,i)=>button(p,'add:'+k,'+ '+PIECES[k].label,pad+(i%3)*(bw+15),568+Math.floor(i/3)*84,bw,74,{fs:28}));
+    button(p,'dellast','Letztes löschen',pad,746,bw2,74,{fs:28});button(p,'delall','Alles leeren',pad+bw2+20,746,bw2,74,{fs:28});}
   button(p,'sound',muted?'Ton: AUS':'Ton: AN',pad,H-176,bw2,74,{fs:30});
   button(p,'exitvr','VR beenden',pad+bw2+20,H-176,bw2,74,{fs:30,fill:'#ffe1c4'});
   c.fillStyle='#8a6a48';c.font=F(26);c.fillText('Murmelbahn v'+VERSION+' · Texturen & Modelle: Poly Haven (CC0)',pad,H-86);}
 function drawHelp(){const p=P.help,c=p.ctx,W=p.w,H=p.h,pad=30,tw=W-2*pad;
   panelBg(c,W,H,'#fbf1de','#a77b45');p.buttons=[];c.textBaseline='top';c.textAlign='left';
   c.fillStyle='#6b3f17';c.font=F(48,true);c.fillText("So geht's",pad,22);c.fillStyle='#4a2f17';c.font=F(32);let y=96;
-  for(const t of ['1. „Murmel ▶“ lässt eine Murmel am Start los.','2. Murmel greifen: Strahl drauf, Auslöser halten, loslassen = fallen lassen oder werfen.','3. Triff das Ziel mit dem Stern!','4. Bauen: AN → Teile greifen, versetzen, loslassen. Mit „+“ kommen neue Teile.','PC: ziehen = umsehen · Teil halten: R = drehen, ↑↓ = Höhe.'])y=para(c,t,pad,y,tw,42)+12;
+  for(const t of ['1. „Murmel ▶“ lässt eine Murmel am Start los.','2. Murmel greifen: Strahl drauf, Auslöser halten, loslassen = fallen lassen oder werfen.','3. Triff das Ziel mit dem Stern!','4. Bauen: AN → Teile greifen, versetzen, loslassen. Mit „+“ kommen neue Teile.','Tisch von allen Seiten: rechter Stick links/rechts oder „Drehen“. Zu tief? „Höher“ hebt dich an.','PC: ziehen = Tisch drehen · Shift+ziehen = umsehen (Tafeln) · Bild↑↓ = Höhe · Teil halten: R = drehen, ↑↓ = Höhe.'])y=para(c,t,pad,y,tw,42)+12;
   button(p,'helpclose','Schild ausblenden',pad,H-100,tw,76,{fs:30});}
 function redraw(){if(dirty.hud){drawHud();P.hud.tex.needsUpdate=true;dirty.hud=false;}if(dirty.help){drawHelp();P.help.tex.needsUpdate=true;dirty.help=false;}}
 function panelAct(id){
   if(id==='exitvr'){const s=renderer.xr.getSession();if(s)s.end();}
   else if(id==='helpclose')P.help.mesh.visible=false;
+  else if(id==='rotl')orbit+=Math.PI/6;
+  else if(id==='rotr')orbit-=Math.PI/6;
+  else if(id==='up')setLift(VIEW.lift+0.1);
+  else if(id==='down')setLift(VIEW.lift-0.1);
   else if(id==='sound'){muted=!muted;dirty.hud=true;}
   else if(id.startsWith('lvl')){S.build=false;loadLevel(+id.slice(3));}
   else if(id==='marble'){spawnMarble(startPos().add(new THREE.Vector3(rnd(-0.004,0.004),0,rnd(-0.004,0.004))));}
@@ -366,7 +375,7 @@ dom.addEventListener('pointerdown',e=>{audio();rayMouse(e);const h=pick(mouseRay
   drag={x:e.clientX,y:e.clientY,moved:0,btn:h&&h.kind==='btn'?h:null};});
 dom.addEventListener('pointermove',e=>{rayMouse(e);
   if(mouseHeld){if(mouseHeld.m){const tp=mouseRay.o.clone().addScaledVector(mouseRay.d,mouseHeld.dist);mouseHeld.m.target=tp;mouseHist.push({t:performance.now(),p:tp.clone()});while(mouseHist.length>2&&performance.now()-mouseHist[0].t>120)mouseHist.shift();}return;}
-  if(drag&&e.buttons){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;if(drag.moved>6){yaw-=dx*0.004;pitch=Math.max(-1.2,Math.min(0.6,pitch-dy*0.004));}}
+  if(drag&&e.buttons){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;if(drag.moved>6){if(e.shiftKey||e.buttons===2)look=Math.max(-1.6,Math.min(1.6,look-dx*0.004));else orbit-=dx*0.005;pitch=Math.max(-1.2,Math.min(0.6,pitch-dy*0.004));}}
   if(!renderer.xr.isPresenting)setHover(pick(mouseRay.o,mouseRay.d));});
 dom.addEventListener('pointerup',e=>{rayMouse(e);
   if(mouseHeld){const h=mouseHeld;mouseHeld=null;if(h.m){let v=new THREE.Vector3();if(mouseHist.length>=2){const a=mouseHist[0],b=mouseHist[mouseHist.length-1],dt=(b.t-a.t)/1000;if(dt>0.02)v=b.p.clone().sub(a.p).multiplyScalar(1/dt).clampLength(0,4);}releaseMarble(h.m,v);}else releasePiece(h.p);return;}
@@ -375,7 +384,7 @@ dom.addEventListener('wheel',e=>{e.preventDefault();camera.fov=Math.max(35,Math.
 addEventListener('keydown',e=>{
   if(mouseHeld&&mouseHeld.p){const p=mouseHeld.p;if(e.key==='r'||e.key==='R'){movePiece(p,p.pos,p.yaw+Math.PI/12);shadowDirty();}
     if(e.key==='ArrowUp'){p.planeY+=0.02;e.preventDefault();}if(e.key==='ArrowDown'){p.planeY=Math.max(BY+0.03,p.planeY-0.02);e.preventDefault();}return;}
-  if(e.key==='q'||e.key==='ArrowLeft')yaw+=Math.PI/6;if(e.key==='e'||e.key==='ArrowRight')yaw-=Math.PI/6;});
+  if(e.key==='q'||e.key==='ArrowLeft')orbit+=Math.PI/6;if(e.key==='e'||e.key==='ArrowRight')orbit-=Math.PI/6;if(e.key==='PageUp')setLift(VIEW.lift+0.1);if(e.key==='PageDown')setLift(VIEW.lift-0.1);});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 if(innerWidth/innerHeight>1.2)camera.fov=75;camera.updateProjectionMatrix();
 
@@ -385,9 +394,10 @@ function frame(){
   const now=performance.now(),dt=Math.min(0.05,(now-last)/1000);last=now;const time=now/1000;
   frames++;perfT+=dt;if(perfT>=0.5){fps=Math.round(frames/perfT);frames=0;perfT=0;
     if(P.perf){const c=P.perf.ctx;c.fillStyle='rgba(0,0,0,0.85)';c.fillRect(0,0,P.perf.w,P.perf.h);c.fillStyle='#7ee787';c.font=F(44,true);c.textBaseline='top';c.fillText(`${fps} fps · ${renderer.info.render.calls} Calls`,12,18);c.font=F(34);c.fillStyle='#ccc';c.fillText(`${Math.round(renderer.info.render.triangles/1000)}k Dreiecke`,12,76);P.perf.tex.needsUpdate=true;}}
+  applyOrbit();
   if(renderer.xr.isPresenting){
     const ses=renderer.xr.getSession();
-    for(const src of ses.inputSources){const gp=src.gamepad;if(gp&&gp.axes.length>=4){const x=gp.axes[2];if(Math.abs(x)>0.7&&!snapLock){rig.rotation.y+=(x>0?-1:1)*Math.PI/6;snapLock=true;}else if(Math.abs(x)<0.3)snapLock=false;}}
+    for(const src of ses.inputSources){const gp=src.gamepad;if(gp&&gp.axes.length>=4){const x=gp.axes[2];if(Math.abs(x)>0.7&&!snapLock){orbit+=(x>0?-1:1)*Math.PI/6;snapLock=true;}else if(Math.abs(x)<0.3)snapLock=false;}}
     for(const c of ctrls){if(!c.userData.input)continue;c.getWorldPosition(_cw);const hs=c.userData.hist;hs.push({t:now,p:_cw.clone()});while(hs.length>2&&now-hs[0].t>120)hs.shift();
       if(hs.length>=2){const a=hs[0],b=hs[hs.length-1],ddt=(b.t-a.t)/1000;if(ddt>0.02)c.userData.vel.copy(b.p).sub(a.p).multiplyScalar(1/ddt).clampLength(0,4);}
       const hd=c.userData.held;
@@ -395,7 +405,7 @@ function frame(){
       else if(hd&&hd.p)updatePieceHold(hd.p);
       else{const h=pickFrom(c);c.userData.line.scale.z=h?Math.max(0.1,h.dist):3;if(c===ctrls[0]||!hoverKey)setHover(h);}}
   }else{
-    camera.rotation.set(pitch,yaw,0,'YXZ');
+    camera.rotation.set(pitch,look,0,'YXZ');
     if(mouseHeld&&mouseHeld.p)updatePieceHold(mouseHeld.p);
   }
   stepPhysics(dt);syncMarbles(dt);updateAmbient(dt,time);updateConfetti(dt);updateBubble(dt);
@@ -416,7 +426,7 @@ if(TEST){
     marblePos(i=0){camera.updateMatrixWorld();const m=marbles[i];return m?proj(m.mesh.position):null;},
     piecePos(type){camera.updateMatrixWorld();const p=pieces.find(p=>p.type===type);return p?proj(p.group.position.clone().add(new THREE.Vector3(0,0.02,0))):null;},
     btnPos(panel,id){camera.updateMatrixWorld();const p=P[panel],b=p.buttons.find(b=>b.id===id);if(!b)return null;const u=(b.x+b.w/2)/p.w,v=1-(b.y+b.h/2)/p.h;const w=new THREE.Vector3((u-0.5)*p.wm,(v-0.5)*p.hm,0);p.mesh.updateMatrixWorld();return proj(w.applyMatrix4(p.mesh.matrixWorld));},
-    setView(y,p,f){yaw=y;pitch=p;if(f){camera.fov=f;camera.updateProjectionMatrix();}},
+    setView(y,p,f,l,lk){orbit=y;pitch=p;look=lk||0;if(l!==undefined)VIEW.lift=l;applyOrbit();if(f){camera.fov=f;camera.updateProjectionMatrix();}},
     ff(sec){for(let i=0;i<sec/DT;i++){stepPhysics(DT);}syncMarbles(0);},
     info(){return renderer.info.render;}};
 }
