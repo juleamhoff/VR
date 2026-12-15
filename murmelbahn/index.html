@@ -281,7 +281,7 @@ function goalBuild(col){return function(p,g){
    colBox(p,0.085,0.006,0.085,0,0.006,0);colBox(p,0.085,0.045,0.006,0,0.05,0.079);colBox(p,0.085,0.045,0.006,0,0.05,-0.079);colBox(p,0.006,0.045,0.075,0.079,0.05,0);colBox(p,0.006,0.045,0.075,-0.079,0.05,0);
    colBox(p,0.06,0.018,0.06,0,0.03,0,0,{sensor:true});};}
 const DOM_MATS=[0xd8453a,0xe8b43a,0x3f9a52,0x3d79c8].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:0.5,envMapIntensity:0.7}));
-const domGeo=boxG(0.012,0.06,0.04);
+const domGeo=boxG(0.012,0.06,0.05);
 function bodyQ(p){if(p.ang===undefined)return qY(p.yaw);const q=_qq.setFromEuler(new THREE.Euler(0,p.yaw,p.ang,'YXZ'));return {x:q.x,y:q.y,z:q.z,w:q.w};}
 function placeDominos(p){const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
   for(const d of p.dyn){const wx=p.pos.x+d.lx*c,wz=p.pos.z-d.lx*s,wy=p.pos.y+0.0365;
@@ -324,10 +324,11 @@ const PIECES={
      if(tgt<p.ang-0.1&&!p.flip){p.flip=true;sfx.wood(0.8);haptic(0.3,25);}if(tgt>-0.2)p.flip=false;
      p.ang+=Math.max(-4*dt,Math.min(4*dt,tgt-p.ang));p.tilt.rotation.z=p.ang;p.body.setNextKinematicRotation(bodyQ(p));};}},
  domino:{label:'Dominos',sup:[[-0.15,0,-0.006],[0.15,0,-0.006]],build(p,g){
-   g.add(mesh(boxG(0.36,0.012,0.07),MAT.ash,0,-0.006,0));colBox(p,0.18,0.006,0.035,0,-0.006,0,0,{friction:0.5});
+   g.add(mesh(boxG(0.36,0.012,0.1),MAT.ash,0,-0.006,0),mesh(boxG(0.36,0.03,0.01),MAT.cherry,0,0.009,0.045),mesh(boxG(0.36,0.03,0.01),MAT.cherry,0,0.009,-0.045));
+   colBox(p,0.18,0.006,0.05,0,-0.006,0,0,{friction:0.5});colBox(p,0.18,0.015,0.005,0,0.009,0.045,0,{friction:0.15});colBox(p,0.18,0.015,0.005,0,0.009,-0.045,0,{friction:0.15});
    p.dyn=[];for(let i=0;i<8;i++){const lx=-0.14+i*0.04;
      const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,5*PS,0).setLinearDamping(0.05).setAngularDamping(0.3));
-     const col=world.createCollider(RAPIER.ColliderDesc.cuboid(0.006*PS,0.03*PS,0.02*PS).setDensity(0.8).setFriction(0.5).setRestitution(0.1).setActiveEvents(EVT),body);
+     const col=world.createCollider(RAPIER.ColliderDesc.cuboid(0.006*PS,0.03*PS,0.025*PS).setDensity(0.8).setFriction(0.5).setRestitution(0.1).setActiveEvents(EVT),body);
      const mh=new THREE.Mesh(domGeo,DOM_MATS[i%4]);mh.castShadow=true;mh.receiveShadow=true;scene.add(mh);
      const d={lx,body,col,mesh:mh};info.set(col.handle,{kind:'domino',p,body});p.dyn.push(d);}
    placeDominos(p);}}
