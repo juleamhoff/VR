@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Schaltkreis-Labor v0.1</title>
+<title>Schaltkreis-Labor v0.2</title>
 <meta name="claude:search" content="Interaktives Schaltkreis-Labor in 3D mit WebXR-Unterstützung für Meta Quest. Man schaltet Schalter und Lampen an einem Schaltbrett, vergleicht Reihen-, Parallel- und Wechselschaltung und sucht eine defekte Lampe. Dunkles Layout mit Infotafeln links und rechts; Stromfluss als gelbe Punkte. Lernspiel, Elektrik-Simulator, Physik-Unterricht.">
 <style>
 html,body{margin:0;height:100%;background:#0d1117;overflow:hidden;font-family:system-ui,sans-serif}
@@ -19,13 +19,13 @@ canvas{display:block}
 </head>
 <body>
 <div id="err"></div>
-<div id="ver">Schaltkreis-Labor v0.1 · ?perf=1 Leistungsanzeige</div>
+<div id="ver">Schaltkreis-Labor v0.2 · ?perf=1 Leistungsanzeige</div>
 <script type="module">
 import * as THREE from 'three';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
-const VERSION='0.1';
+const VERSION='0.2';
 const Q=new URLSearchParams(location.search);
 const PERF=Q.get('perf')==='1', TEST=Q.get('test')==='1', EYE=Q.get('eye'); // EYE=L|R: Brillenansicht-Test am PC
 window.__errors=[];
@@ -453,6 +453,7 @@ function drawInfo(){
     c.fillStyle='#d6e2f5';c.font=F(32);
     for(const t of ['Strom fließt nur im geschlossenen Kreis.','Reihe: ein Weg, fällt ein Bauteil aus, ist alles aus.','Parallel: jeder Zweig hat einen eigenen Weg.','Wechselschaltung: Licht von zwei Stellen.','Defekte Lampe: mit Prüfen finden, tauschen.'])y=para(c,'• '+t,pad,y,tw,42)+6;
     button(p,'help','Hilfe',pad,Hh-90,200,64,{fs:30});
+    button(p,'exitvr','VR beenden',pad+220,Hh-90,260,64,{fs:30,primary:true});
     return;
   }
   const st=STEPS[S.step];
@@ -522,9 +523,11 @@ function drawHelp(){
   panelBg(c,W,p.h,'#0e1a2e','#34d399');p.buttons=[];c.textBaseline='top';c.textAlign='left';
   c.fillStyle='#6ee7b7';c.font=F(34,true);c.fillText('Bedienung',pad,16);
   c.fillStyle='#e6edf7';c.font=F(30);
-  let y=para(c,'Brille: Strahl auf Schalter, Lampe oder Knopf richten, Auslöser drücken. Stick links/rechts = drehen.',pad,62,tw,38);
+  let y=para(c,'Brille: Strahl auf Schalter, Lampe oder Knopf richten, Auslöser drücken. Stick links/rechts = drehen. Beenden: Knopf unten oder Meta-Taste.',pad,62,tw,38);
   y=para(c,'PC: klicken · Ziehen = umsehen · Mausrad = zoomen.',pad,y+6,tw,38);
-  button(p,'helpclose','Schild ausblenden',pad,p.h-84,tw,64,{fs:30});
+  const bw=(tw-20)/2;
+  button(p,'exitvr','VR beenden',pad,p.h-84,bw,64,{fs:30,primary:true});
+  button(p,'helpclose','Schild ausblenden',pad+bw+20,p.h-84,bw,64,{fs:30});
 }
 function redraw(){
   if(dirty.info){drawInfo();P.info.tex.needsUpdate=true;dirty.info=false;}
@@ -553,7 +556,8 @@ function actObj(o){
 }
 function panelAct(p,id){
   const st=STEPS[S.step],lg=S.log[S.step];
-  if(id==='helpclose'){S.helpVisible=false;P.help.mesh.visible=false;}
+  if(id==='exitvr'){const ses=renderer.xr.getSession();if(ses)ses.end();else flash('Du bist nicht im VR-Modus.');}
+  else if(id==='helpclose'){S.helpVisible=false;P.help.mesh.visible=false;}
   else if(id==='help'){S.helpVisible=!S.helpVisible;P.help.mesh.visible=S.helpVisible;}
   else if(id==='hint'){if(!S.hintShown){lg.hints++;}S.hintShown=true;dirty.info=true;}
   else if(id==='reset'){lg.resets++;const keep=S.log;initStep(S.step);S.log=keep;}
