@@ -108,6 +108,20 @@ const BOARD={x:0,y:BY,z:TABLE_Z};
   const floor=new THREE.Mesh(new THREE.PlaneGeometry(10,10),MAT.floor);floor.rotation.x=-Math.PI/2;floor.position.z=-1.5;floor.receiveShadow=true;ROOM.add(floor);
   const back=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);back.position.set(0,2,-3.4);back.receiveShadow=true;ROOM.add(back);
   for(const [x,ry] of [[-3.5,Math.PI/2],[3.5,-Math.PI/2]]){const w=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);w.position.set(x,2,-1.5);w.rotation.y=ry;ROOM.add(w);}
+  { // Wand hinter dir
+    const fw=new THREE.Mesh(new THREE.PlaneGeometry(10,4),MAT.wall);fw.position.set(0,2,2.4);fw.rotation.y=Math.PI;ROOM.add(fw);}
+  // Wandbilder im goldenen Rahmen (optional: assets/photos/bild1..4.jpg; fehlen sie, bleibt die Wand leer)
+  const FRAME_GOLD=new THREE.MeshStandardMaterial({color:0xf0c04a,metalness:0.75,roughness:0.35,emissive:0x6b4a10,emissiveIntensity:0.55,envMapIntensity:1.2});
+  const hang=(file,x,y,z,ry)=>TL.load('assets/photos/'+file,tex=>{tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
+    const ph=1.1,pw=ph*tex.image.width/tex.image.height,fr=0.07,mt=0.05,g=new THREE.Group();
+    const cream=new THREE.MeshStandardMaterial({color:0xf3ead6,roughness:0.9}),back=new THREE.MeshStandardMaterial({color:0x2a1d12,roughness:1});
+    const W=pw+2*(mt+fr),H=ph+2*(mt+fr);
+    g.add(mesh(boxG(W,H,0.03),back,0,0,0.015));
+    const mat=new THREE.Mesh(new THREE.PlaneGeometry(pw+2*mt,ph+2*mt),cream);mat.position.z=0.031;g.add(mat);
+    const pic=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),new THREE.MeshBasicMaterial({map:tex,color:0xe8e8e8,toneMapped:false}));pic.position.z=0.033;g.add(pic);
+    for(const [bw,bh,bx,by] of [[W,fr,0,(H-fr)/2],[W,fr,0,-(H-fr)/2],[fr,H-2*fr,(W-fr)/2,0],[fr,H-2*fr,-(W-fr)/2,0]]){const b=mesh(boxG(bw,bh,0.05),FRAME_GOLD,bx,by,0.035);b.castShadow=false;g.add(b);}
+    g.position.set(x,y,z);g.rotation.y=ry;ROOM.add(g);},undefined,()=>{});
+  hang('bild1.jpg',0,1.75,-3.38,0);hang('bild2.jpg',-3.48,1.75,-0.8,Math.PI/2);hang('bild3.jpg',3.48,1.75,-0.8,-Math.PI/2);hang('bild4.jpg',0,1.75,2.38,Math.PI);
   // Spielbrett (Esche) auf dem Tisch
   const board=new THREE.Mesh(new THREE.BoxGeometry(1.5,BH,0.8),MAT.ash);board.position.set(0,TABLE_TOP+BH/2,TABLE_Z);board.receiveShadow=true;board.castShadow=true;scene.add(board);
   const bb=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,(TABLE_TOP+BH/2)*PS,TABLE_Z*PS));
