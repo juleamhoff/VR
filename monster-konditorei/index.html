@@ -3,13 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Monster-Konditorei v0.1</title>
+<title>Monster-Konditorei v0.2</title>
 <meta name="claude:search" content="Lustiges 3D-Spiel für Kinder mit WebXR-Unterstützung für Meta Quest. Man wirft Essen wie Torte, Eis, Brokkoli oder eine Socke in das Maul eines Monsters, das jedes Mal anders reagiert, wächst und Hut, Brille und Flügel bekommt. Bunte Konditorei im Cartoon-Stil mit Konfetti, Herzchen und Sprechblasen. Fütter-Spiel, Monsterspiel, Wurfspiel.">
 <style>
 html,body{margin:0;height:100%;background:#cfe9ff;overflow:hidden;font-family:system-ui,sans-serif}
 canvas{display:block}
 #err{position:fixed;left:0;top:0;right:0;background:#a00;color:#fff;padding:6px 10px;font-size:13px;display:none;z-index:9;white-space:pre-wrap}
 #ver{position:fixed;left:8px;bottom:6px;color:#456;font-size:12px;z-index:2;pointer-events:none}
+#ph{position:fixed;left:8px;top:8px;z-index:3;font:14px system-ui,sans-serif;color:#5a2a44}
+#phb{background:#fff6fb;border:2px solid #ff7ab0;border-radius:10px;padding:6px 10px;cursor:pointer;font:600 14px system-ui}
+#ph .phl{display:none;margin-top:6px;background:#fff6fb;border:2px solid #ff7ab0;border-radius:10px;padding:8px 10px;min-width:250px}
+#ph.open .phl{display:block}
+.phr{display:flex;align-items:center;gap:6px;margin:5px 0}.phr span{flex:1}.phr button{background:#fff;border:1px solid #e5568f;border-radius:7px;padding:4px 9px;cursor:pointer}
+.phn{font-size:12px;color:#7a4a60;margin-top:6px;max-width:250px}
 </style>
 <script type="importmap">
 {"imports":{
@@ -19,13 +25,14 @@ canvas{display:block}
 </head>
 <body>
 <div id="err"></div>
-<div id="ver">Monster-Konditorei v0.1 · Essen anklicken = ins Maul werfen · ?perf=1 Leistungsanzeige</div>
+<div id="ph"><button id="phb">🖼 Fotos für Tortenwurf</button><div class="phl"><b>Fotos</b><div class="phn">Die Fotos bleiben nur in diesem Browser auf deinem Gerät und werden nicht hochgeladen. Sie sind dieselben wie bei den Wandbildern der Murmelbahn.</div></div></div>
+<div id="ver"><span id="verh">Essen anklicken = ins Maul werfen</span> · v0.2 · ?perf=1 Leistungsanzeige</div>
 <script type="module">
 import * as THREE from 'three';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
-const VERSION='0.1';
+const VERSION='0.2';
 const Q=new URLSearchParams(location.search);
 const PERF=Q.get('perf')==='1',TEST=Q.get('test')==='1';
 window.__errors=[];
@@ -126,7 +133,8 @@ const sfx={
  fire(){noise(0.7,0.4,600);tone(120,70,0.6,'sawtooth',0.3);},
  stink(){tone(70,45,1.0,'sawtooth',0.4,0,6);noise(0.8,0.25,300);},
  fanfare(){[523,659,784,1047,1319].forEach((f,i)=>tone(f,f,0.16,'square',0.25,i*0.09));},
- miss(){tone(300,150,0.25,'triangle',0.3);}
+ miss(){tone(300,150,0.25,'triangle',0.3);},
+ splat(){noise(0.22,0.55,450);tone(240,70,0.18,'sine',0.5);noise(0.09,0.3,2600,0.02);}
 };
 let musicTimer=null;
 function startMusic(){stopMusic();let step=0;const bass=[110,110,147,131],lead=[523,659,784,659,880,784,659,523];
@@ -177,6 +185,7 @@ function later(sec,fn){timers.push({t:sec,fn});}
 function tickAnims(dt){for(let i=anims.length-1;i>=0;i--){const a=anims[i];a.t+=dt;const k=Math.min(1,a.t/a.dur);a.fn(k);if(a.t>=a.dur){anims.splice(i,1);if(a.done)a.done();}}
   for(let i=timers.length-1;i>=0;i--){const t=timers[i];t.t-=dt;if(t.t<=0){timers.splice(i,1);t.fn();}}}
 
+let MODE='monster';
 /* ================= Monster ================= */
 const COLORS=[0x9b6be0,0x4cc26a,0xff8a3d,0xff6fae,0x3d9bff];
 const mon={root:new THREE.Group(),count:0,color:0,party:0,unlocked:{}};
@@ -273,10 +282,10 @@ function removeItem(it){it.state='gone';scene.remove(it.group);const i=items.ind
 function shrinkAway(it,dur=0.25){it.state='fading';anim(dur,k=>{it.group.scale.setScalar(IS*(1-k));},()=>removeItem(it));}
 const SLOT_X=[-1.05,-0.75,-0.45,-0.15,0.15,0.45,0.75,1.05],SLOT_Z=-0.95;
 for(let i=0;i<8;i++)slots.push({x:SLOT_X[i],item:null,timer:0});
-function fillSlot(i,type){const s=slots[i];const it=makeItem(type||FOOD_KEYS[(Math.random()*FOOD_KEYS.length)|0]);it.slot=i;s.item=it;
+function fillSlot(i,type){const s=slots[i];const it=makeItem(type||(MODE==='torte'?'torte':FOOD_KEYS[(Math.random()*FOOD_KEYS.length)|0]));it.slot=i;s.item=it;
   it.group.position.set(s.x,COUNTER_TOP+0.01,SLOT_Z);it.group.rotation.set(0,rnd(-0.5,0.5),0);it.group.scale.setScalar(0.001);itemGroups.push(it.group);
   anim(0.35,k=>{it.group.scale.setScalar(IS*Math.max(0.001,easeOutBack(k)));});sfx.pop();}
-function initSlots(){FOOD_KEYS.forEach((t,i)=>fillSlot(i,t));}
+function initSlots(){(MODE==='torte'?FOOD_KEYS.map(()=>'torte'):FOOD_KEYS).forEach((t,i)=>fillSlot(i,t));}
 // Plattformteller (statisch)
 {const it=[];for(const x of SLOT_X)sCyl(it,lam(0xffffff),0.13,0.012,x,COUNTER_TOP-0.004,SLOT_Z);mergeStatic(scene,it);}
 
@@ -329,13 +338,14 @@ function updateFlying(dt){
   for(let i=flying.length-1;i>=0;i--){const it=flying[i];if(it.state!=='flying')continue;const p=it.group.position;
     it.v.y-=G9*dt;
     // Maul zieht Essen leicht an (nur auf dem Hinflug)
-    if(!it.spat){_d.subVectors(mouth,p);const dist=_d.length();
+    if(!it.spat&&MODE==='monster'){_d.subVectors(mouth,p);const dist=_d.length();
       if(dist<0.9&&it.v.dot(_d)>0){_d.normalize();const sp=Math.max(it.v.length(),2.5);it.v.lerp(_d.multiplyScalar(sp),Math.min(1,dt*3.5));}
       if(dist<0.4*S){eat(it);continue;}}
-    p.addScaledVector(it.v,dt);it.group.rotation.x+=it.spin.x*dt;it.group.rotation.y+=it.spin.y*dt;it.group.rotation.z+=it.spin.z*dt;
+    const z0=p.z;p.addScaledVector(it.v,dt);if(MODE==='torte'&&!it.spat&&tryPhotoHit(it,z0,dt))continue;it.group.rotation.x+=it.spin.x*dt;it.group.rotation.y+=it.spin.y*dt;it.group.rotation.z+=it.spin.z*dt;
     // Boden / Tresen
     const onCounter=Math.abs(p.x)<1.35&&p.z>-1.35&&p.z<-0.55;const floorY=onCounter?COUNTER_TOP+0.02:0.04;
-    if(p.y<floorY&&it.v.y<0){p.y=floorY;if(it.v.y<-1.5&&it.bounced<2){it.v.y*=-0.35;it.v.x*=0.6;it.v.z*=0.6;it.bounced++;sfx.pop();}
+    if(p.y<floorY&&it.v.y<0){p.y=floorY;if(MODE==='torte'&&!it.spat){burstCake(p.clone(),new THREE.Vector3(0,0.5,0));sfx.splat();removeItem(it);continue;}
+      if(it.v.y<-1.5&&it.bounced<2){it.v.y*=-0.35;it.v.x*=0.6;it.v.z*=0.6;it.bounced++;sfx.pop();}
       else{it.v.set(0,0,0);it.state='floor';it.spin.set(0,0,0);if(!it.spat)sfx.miss();
         later(2.2,()=>{if(it.state==='floor')shrinkAway(it);});if(it.slot>=0&&slots[it.slot]&&slots[it.slot].item===it){}
         const k=flying.indexOf(it);if(k>=0)flying.splice(k,1);}}
@@ -352,13 +362,101 @@ function grab(it,holder){
 function release(it){
   const holder=it.holder;it.holder=null;const g=it.group;
   const wp=g.getWorldPosition(new THREE.Vector3());if(holder!=='mouse'){scene.attach(g);}g.position.copy(wp);g.scale.setScalar(IS);
-  const mouth=mouthPos(),dist=wp.distanceTo(mouth),T=THREE.MathUtils.clamp(dist*0.5,0.55,1.15);
-  const vA=ballistic(wp,mouth,T);let v;
+  const aim=MODE==='torte'?aimTarget(holder):mouthPos(),dist=wp.distanceTo(aim),T=THREE.MathUtils.clamp(dist*0.5,0.55,1.15);
+  const vA=ballistic(wp,aim,T);let v;
   if(holder==='mouse'){v=vA;}
   else{const vt=holder.userData.vel?holder.userData.vel.clone():new THREE.Vector3();const sp=vt.length();
     if(sp<0.7){v=vt;}else{v=vt.lerp(vA,0.85);}}
   launch(it,v);sfx.whoosh();haptic(0.5,50);
 }
+
+
+/* ================= Tortenwurf-Modus (Foto als Zielscheibe) ================= */
+const PT={g:new THREE.Group(),w:1.12,h:1.5,x:0,y:1.55,z:-2.6,sel:-1,hits:0};
+PT.g.position.set(PT.x,PT.y,PT.z);PT.g.visible=false;scene.add(PT.g);
+const photoCv=[null,null,null,null],thumbCv=[null,null,null,null];
+function coverCanvas(src,w,h){const cv=document.createElement('canvas');cv.width=w;cv.height=h;const c=cv.getContext('2d'),sw=src.width,sh=src.height,sc=Math.max(w/sw,h/sh),dw=sw*sc,dh=sh*sc;c.drawImage(src,(w-dw)/2,(h-dh)/2,dw,dh);return cv;}
+function faceCanvas(){const cv=document.createElement('canvas');cv.width=768;cv.height=1024;const c=cv.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,1024);g.addColorStop(0,'#bfe6ff');g.addColorStop(1,'#fff0c9');c.fillStyle=g;c.fillRect(0,0,768,1024);
+  c.fillStyle='#9b6be0';c.beginPath();c.ellipse(384,540,290,340,0,0,7);c.fill();
+  for(const s of [-1,1]){c.strokeStyle='#444455';c.lineWidth=10;c.beginPath();c.moveTo(384+s*130,250);c.lineTo(384+s*190,120);c.stroke();c.fillStyle='#ffd84a';c.beginPath();c.arc(384+s*190,110,32,0,7);c.fill();
+    c.fillStyle='#fff';c.beginPath();c.ellipse(384+s*115,450,72,88,0,0,7);c.fill();c.fillStyle='#222233';c.beginPath();c.arc(384+s*105,465,38,0,7);c.fill();c.fillStyle='#fff';c.beginPath();c.arc(384+s*92,448,13,0,7);c.fill();
+    c.fillStyle='#ff9fb8';c.beginPath();c.ellipse(384+s*215,590,46,32,0,0,7);c.fill();}
+  c.fillStyle='#3a0f1f';c.beginPath();c.ellipse(384,670,100,72,0,0,7);c.fill();c.fillStyle='#ff6f91';c.beginPath();c.ellipse(384,705,56,30,0,0,7);c.fill();
+  c.fillStyle='#fff';c.fillRect(350,606,26,26);c.fillRect(392,606,26,26);return cv;}
+const FACE=faceCanvas();
+const TCV=document.createElement('canvas');TCV.width=768;TCV.height=1024;
+const targetTex=new THREE.CanvasTexture(TCV);targetTex.colorSpace=THREE.SRGBColorSpace;targetTex.anisotropy=4;
+{const fr=0.08,W=PT.w+2*fr,H=PT.h+2*fr,gold=new THREE.MeshLambertMaterial({color:0xf0c04a,emissive:0x5a3c08});
+  PT.g.add(mesh(new THREE.BoxGeometry(W,H,0.05),0x2a1d12,0,0,-0.01));
+  const pic=new THREE.Mesh(new THREE.PlaneGeometry(PT.w,PT.h),new THREE.MeshBasicMaterial({map:targetTex,toneMapped:false}));pic.position.z=0.02;PT.g.add(pic);
+  for(const [bw,bh,bx,by] of [[W,fr,0,(H-fr)/2],[W,fr,0,-(H-fr)/2],[fr,H-2*fr,(W-fr)/2,0],[fr,H-2*fr,-(W-fr)/2,0]])PT.g.add(mesh(new THREE.BoxGeometry(bw,bh,0.07),gold,bx,by,0.02));
+  for(const s of [-1,1])PT.g.add(mesh(new THREE.BoxGeometry(0.07,PT.y+0.4,0.07),0x8a5a2b,0.45*s,-(PT.y+0.4)/2+PT.h/2-0.35,-0.12));}
+const SCV=document.createElement('canvas');SCV.width=512;SCV.height=683;const sc=SCV.getContext('2d');
+const splatTex=new THREE.CanvasTexture(SCV);splatTex.colorSpace=THREE.SRGBColorSpace;
+{const sp=new THREE.Mesh(new THREE.PlaneGeometry(PT.w,PT.h),new THREE.MeshBasicMaterial({map:splatTex,transparent:true,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-2}));sp.position.z=0.025;PT.g.add(sp);}
+const drips=[];
+function clearSplat(){sc.clearRect(0,0,SCV.width,SCV.height);drips.length=0;splatTex.needsUpdate=true;}
+function drawSplat(u,v){const W=SCV.width,H=SCV.height,x=u*W,y=(1-v)*H,R0=W*(0.085+Math.random()*0.04);
+  const cols=['#fff6e6','#ffe9f2','#ffd9ea','#fffdf5'],main=cols[(Math.random()*cols.length)|0];
+  sc.save();sc.shadowColor='rgba(110,50,80,0.45)';sc.shadowBlur=7;sc.shadowOffsetY=2;
+  sc.fillStyle=main;for(let i=0;i<11;i++){const a=i/11*6.283+Math.random()*0.4,d=R0*(0.35+Math.random()*0.55),r=R0*(0.42+Math.random()*0.38);sc.beginPath();sc.arc(x+Math.cos(a)*d,y+Math.sin(a)*d*0.9,r,0,7);sc.fill();}
+  sc.beginPath();sc.arc(x,y,R0*0.85,0,7);sc.fill();sc.shadowColor='transparent';
+  sc.fillStyle='#ffb8d6';for(let i=0;i<4;i++){sc.beginPath();sc.arc(x+rnd(-R0,R0)*0.7,y+rnd(-R0,R0)*0.6,R0*rnd(0.12,0.22),0,7);sc.fill();}
+  sc.fillStyle=main;sc.shadowColor='rgba(110,50,80,0.35)';sc.shadowBlur=4;
+  for(let i=0;i<14;i++){const a=Math.random()*6.283,d=R0*(1.15+Math.random()*1.1),r=2+Math.random()*(R0*0.1);sc.beginPath();sc.arc(x+Math.cos(a)*d,y+Math.sin(a)*d,r,0,7);sc.fill();}
+  sc.restore();
+  if(Math.random()<0.55){sc.fillStyle='#d8242f';sc.beginPath();sc.arc(x+rnd(-8,8),y-R0*0.25,R0*0.2,0,7);sc.fill();sc.fillStyle='rgba(255,255,255,0.7)';sc.beginPath();sc.arc(x-R0*0.04,y-R0*0.32,R0*0.06,0,7);sc.fill();}
+  const nd=2+((Math.random()*2)|0);for(let i=0;i<nd;i++)drips.push({x:x+rnd(-R0*0.7,R0*0.7),y:y+R0*0.55,len:0,max:rnd(40,130),w:rnd(9,16),col:main,sp:rnd(18,34)});
+  splatTex.needsUpdate=true;}
+function updateDrips(dt){if(!drips.length)return;let ch=false;
+  for(let i=drips.length-1;i>=0;i--){const d=drips[i],step=Math.min(d.max-d.len,d.sp*dt);if(step<=0){sc.fillStyle=d.col;sc.beginPath();sc.arc(d.x,d.y+d.len,d.w*0.62,0,7);sc.fill();drips.splice(i,1);ch=true;continue;}
+    sc.fillStyle=d.col;sc.fillRect(d.x-d.w/2,d.y+d.len,d.w,step+1);d.len+=step;ch=true;}
+  if(ch)splatTex.needsUpdate=true;}
+function burstCake(pos,dir){
+  for(let i=0;i<18;i++)puff('soft',pos,new THREE.Vector3(rnd(-1.4,1.4),rnd(-0.3,1.6),rnd(-0.4,1.6)).add(dir),rnd(0.12,0.28),rnd(0.6,1.1),0.4,[0xfff0f6,0xffd0e4,0xffe9b8,0xc98a5a][i%4]);
+  for(let i=0;i<6;i++)puff('star',pos,new THREE.Vector3(rnd(-1.5,1.5),rnd(0.2,1.8),rnd(-0.3,1.5)),0.14,0.8,0,0xd8242f);
+  confetti(pos,22,2.2);}
+const _ph=new THREE.Vector3();
+function tryPhotoHit(it,z0,dt){const p=it.group.position,zp=PT.z+0.05;if(!(z0>=zp&&p.z<zp&&it.v.z<0))return false;
+  const t=(z0-zp)/(z0-p.z);_ph.copy(p).addScaledVector(it.v,-dt).lerp(p,t);
+  const u=(_ph.x-PT.x)/PT.w+0.5,v=(_ph.y-PT.y)/PT.h+0.5;if(u<-0.03||u>1.03||v<-0.03||v>1.03)return false;
+  drawSplat(Math.max(0.04,Math.min(0.96,u)),Math.max(0.04,Math.min(0.96,v)));
+  const pos=new THREE.Vector3(_ph.x,_ph.y,zp+0.05);for(let i=0;i<10;i++)puff('soft',pos,new THREE.Vector3(rnd(-0.7,0.7),rnd(-0.2,0.7),rnd(0.3,1.2)),0.16,0.7,0.35,i%2?0xfff0f6:0xffd0e4);
+  burstCake(pos,new THREE.Vector3(0,0,0.6));sfx.splat();sfx.pop();haptic(0.8,60,2);PT.hits++;dirty.hud=true;
+  const center=Math.hypot((u-0.5)/0.28,(v-0.55)/0.3)<1;
+  say(center?'VOLLTREFFER!':['PATSCH!','SPLAT!','TREFFER!','MATSCH!'][(Math.random()*4)|0],center?'#ff4f8b':'#7a4cff');
+  if(center||PT.hits%5===0)confetti(pos.clone().add(new THREE.Vector3(0,0.3,0.2)),center?45:25,1.6);
+  removeItem(it);return true;}
+const _ao=new THREE.Vector3(),_ad=new THREE.Vector3(),_aq=new THREE.Quaternion(),_aim=new THREE.Vector3();
+function aimTarget(holder){const zp=PT.z+0.05;
+  if(holder==='mouse'){_ao.copy(mouseRay.o);_ad.copy(mouseRay.d);}
+  else{holder.getWorldPosition(_ao);holder.getWorldQuaternion(_aq);_ad.set(0,0,-1).applyQuaternion(_aq);}
+  if(_ad.z<-0.05){const t=(zp-_ao.z)/_ad.z;if(t>0){_aim.copy(_ao).addScaledVector(_ad,t);_aim.x=THREE.MathUtils.clamp(_aim.x,-1.6,1.6);_aim.y=THREE.MathUtils.clamp(_aim.y,0.2,3.2);return _aim;}}
+  return _aim.set(PT.x,PT.y,zp);}
+function selectTarget(i){const src=i>=0?photoCv[i]:FACE;if(!src)return false;PT.sel=i;const c=TCV.getContext('2d');c.drawImage(coverCanvas(src,768,1024),0,0);targetTex.needsUpdate=true;clearSplat();
+  try{localStorage.setItem('mk_sel',String(i));}catch(e){}dirty.hud=true;return true;}
+function refillSlots(){for(const it of [...items])removeItem(it);slots.forEach(s=>{s.item=null;s.timer=0;});initSlots();}
+function setMode(m){MODE=m;const vh=document.getElementById('verh');if(vh)vh.textContent=m==='torte'?'Torte anklicken und aufs Foto ziehen = werfen':'Essen anklicken = ins Maul werfen';mon.root.visible=m==='monster';PT.g.visible=m==='torte';if(m==='torte'&&PT.sel<0&&!TCV.__init){TCV.__init=1;selectTarget(-1);}
+  refillSlots();dirty.hud=true;dirty.help=true;try{localStorage.setItem('mk_mode',m);}catch(e){}}
+/* lokale Fotos (IndexedDB, gleiche Ablage wie die Wandbilder der Murmelbahn) */
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('murmelbahn',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+async function dbGet(k){try{const d=await idb();return await new Promise(res=>{const q=d.transaction('photos').objectStore('photos').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null);});}catch(e){return null;}}
+async function dbSet(k,v){try{const d=await idb();await new Promise(res=>{const t=d.transaction('photos','readwrite'),st=t.objectStore('photos');if(v)st.put(v,k);else st.delete(k);t.oncomplete=res;t.onerror=res;});}catch(e){}}
+function blobToCanvas(blob){return new Promise((res,rej)=>{const url=URL.createObjectURL(blob),im=new Image();im.onload=()=>{const k=Math.min(1,1024/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=Math.round(im.width*k);cv.height=Math.round(im.height*k);cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);URL.revokeObjectURL(url);res(cv);};im.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Bild nicht lesbar'));};im.src=url;});}
+function storePhotoCanvas(i,cv){photoCv[i]=cv;thumbCv[i]=coverCanvas(cv,140,187);dirty.hud=true;if(PT.sel===i)selectTarget(i);}
+async function setPhoto(i,file){const cv=await blobToCanvas(file);storePhotoCanvas(i,cv);const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.85));await dbSet('slot'+i,blob);}
+async function clearPhoto(i){photoCv[i]=null;thumbCv[i]=null;await dbSet('slot'+i,null);if(PT.sel===i)selectTarget(-1);dirty.hud=true;}
+async function loadPhotos(){for(let i=0;i<4;i++){const b=await dbGet('slot'+i);if(b){try{storePhotoCanvas(i,await blobToCanvas(b));}catch(e){}}}
+  let sv=-1;try{sv=+localStorage.getItem('mk_sel');}catch(e){}if(sv>=0&&photoCv[sv]&&MODE==='torte')selectTarget(sv);}
+{const box=document.getElementById('ph');
+  for(let i=0;i<4;i++){const row=document.createElement('div');row.className='phr';row.innerHTML=`<span>Foto ${i+1}</span>`;
+    const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.id='phf'+i;inp.style.display='none';
+    inp.onchange=async()=>{if(inp.files[0]){try{await setPhoto(i,inp.files[0]);}catch(e){showErr(e.message);}inp.value='';}};
+    const b1=document.createElement('button');b1.textContent='Wählen';b1.onclick=()=>inp.click();
+    const b2=document.createElement('button');b2.textContent='✕';b2.title='Entfernen';b2.onclick=()=>clearPhoto(i);
+    row.append(inp,b1,b2);box.querySelector('.phl').append(row);}
+  document.getElementById('phb').onclick=()=>box.classList.toggle('open');}
 
 /* ================= Panels ================= */
 const PANELS=[];
@@ -372,33 +470,49 @@ function button(p,id,label,x,y,w,h,o={}){const c=p.ctx,hov=p.hover===id;
   c.strokeStyle=hov?'#7a4cff':(o.stroke||'#e5568f');c.lineWidth=hov?8:5;rr(c,x,y,w,h,24);c.stroke();
   c.fillStyle=o.color||'#5a2a44';c.font=F(o.fs||34,true);c.textAlign='center';c.textBaseline='middle';c.fillText(label,x+w/2,y+h/2+2);c.textAlign='left';c.textBaseline='top';
   p.buttons.push({id,x,y,w,h,enabled:true});}
-const P={hud:makePanel('hud',1.2,1.15,700),help:makePanel('help',1.1,0.95,700),perf:PERF?makePanel('perf',0.66,0.2,600):null};
+const P={hud:makePanel('hud',1.2,1.5,700),help:makePanel('help',1.1,0.95,700),perf:PERF?makePanel('perf',0.66,0.2,600):null};
 {const place=(p,x,y,z,ry)=>{p.mesh.position.set(x,y,z);p.mesh.rotation.set(0,ry,0);};
  place(P.hud,1.45,1.5,-1.35,-Math.atan2(1.45,1.35));place(P.help,-1.45,1.5,-1.35,Math.atan2(1.45,1.35));if(P.perf)place(P.perf,0,2.4,-1.6,0);}
 const dirty={hud:true,help:true};
 const UNL=[[4,'Partyhut'],[8,'Sonnenbrille'],[12,'Fliege'],[16,'Flügel'],[20,'PARTY!']];
-function drawHud(){const p=P.hud,c=p.ctx,W=p.w,H=p.h,pad=34,tw=W-2*pad;
+function drawHud(){const p=P.hud,c=p.ctx,W=p.w,H=p.h,pad=34,tw=W-2*pad,bw=(tw-20)/2;
   panelBg(c,W,H,'#fff6fb','#ff7ab0');p.buttons=[];c.textBaseline='top';c.textAlign='left';
-  c.fillStyle='#d6336c';c.font=F(50,true);c.fillText('Dein Monster',pad,26);
-  c.fillStyle='#5a2a44';c.font=F(40,true);c.fillText('Gefüttert:',pad,100);c.fillStyle='#ff4f8b';c.font=F(92,true);c.fillText(String(mon.count),pad+250,84);
-  const nxt=UNL.find(u=>u[0]>mon.count);c.fillStyle='#5a2a44';c.font=F(32);
-  if(mon.party>0){c.fillStyle='#7a4cff';c.font=F(36,true);c.fillText('PARTY! Tanz mit!',pad,200);}
-  else if(nxt)para(c,`Noch ${nxt[0]-mon.count} bis: ${nxt[1]}`,pad,200,tw,40,2);
-  else c.fillText('Alles freigeschaltet!',pad,200);
-  c.fillStyle='#5a2a44';c.font=F(32,true);c.fillText('Farbe wählen',pad,262);
-  COLORS.forEach((col,i)=>{const cx=pad+50+i*105,cy=370;
-    const hov=p.hover==='col'+i;c.fillStyle='#'+col.toString(16).padStart(6,'0');c.beginPath();c.arc(cx,cy,hov?48:42,0,7);c.fill();
-    c.lineWidth=mon.color===i?10:4;c.strokeStyle=mon.color===i?'#5a2a44':'#fff';c.stroke();p.buttons.push({id:'col'+i,x:cx-50,y:cy-50,w:100,h:100,enabled:true});});
-  const bw=(tw-20)/2;
-  button(p,'sound',muted?'Ton: AUS':'Ton: AN',pad,470,bw,84,{});
-  button(p,'restart','Neu starten',pad+bw+20,470,bw,84,{});
-  button(p,'exitvr','VR beenden',pad,580,tw,84,{fill:'#ffe1ee'});
+  button(p,'mode:monster','Monster füttern',pad,24,bw,78,{active:MODE==='monster',fs:30});
+  button(p,'mode:torte','Tortenwurf',pad+bw+20,24,bw,78,{active:MODE==='torte',fs:30});
+  const oy=120;
+  if(MODE==='monster'){
+    c.fillStyle='#d6336c';c.font=F(50,true);c.fillText('Dein Monster',pad,oy+16);
+    c.fillStyle='#5a2a44';c.font=F(40,true);c.fillText('Gefüttert:',pad,oy+90);c.fillStyle='#ff4f8b';c.font=F(92,true);c.fillText(String(mon.count),pad+250,oy+74);
+    const nxt=UNL.find(u=>u[0]>mon.count);c.fillStyle='#5a2a44';c.font=F(32);
+    if(mon.party>0){c.fillStyle='#7a4cff';c.font=F(36,true);c.fillText('PARTY! Tanz mit!',pad,oy+190);}
+    else if(nxt)para(c,`Noch ${nxt[0]-mon.count} bis: ${nxt[1]}`,pad,oy+190,tw,40,2);
+    else c.fillText('Alles freigeschaltet!',pad,oy+190);
+    c.fillStyle='#5a2a44';c.font=F(32,true);c.fillText('Farbe wählen',pad,oy+252);
+    COLORS.forEach((col,i)=>{const cx=pad+50+i*105,cy=oy+360;
+      const hov=p.hover==='col'+i;c.fillStyle='#'+col.toString(16).padStart(6,'0');c.beginPath();c.arc(cx,cy,hov?48:42,0,7);c.fill();
+      c.lineWidth=mon.color===i?10:4;c.strokeStyle=mon.color===i?'#5a2a44':'#fff';c.stroke();p.buttons.push({id:'col'+i,x:cx-50,y:cy-50,w:100,h:100,enabled:true});});
+    button(p,'restart','Neu starten',pad,oy+470,tw,84,{});
+  }else{
+    c.fillStyle='#d6336c';c.font=F(50,true);c.fillText('Tortenwurf',pad,oy+16);
+    c.fillStyle='#5a2a44';c.font=F(40,true);c.fillText('Treffer:',pad,oy+90);c.fillStyle='#ff4f8b';c.font=F(92,true);c.fillText(String(PT.hits),pad+210,oy+74);
+    c.fillStyle='#5a2a44';c.font=F(30,true);c.fillText('Ziel wählen',pad,oy+192);
+    const tw5=(tw-4*14)/5,th=tw5*4/3;
+    for(let k=-1;k<4;k++){const x=pad+(k+1)*(tw5+14),y=oy+236,src=k<0?FACE:thumbCv[k],hov=p.hover==='ph:'+k;
+      c.fillStyle=hov?'#ffd0e4':'#f1e4ec';rr(c,x,y,tw5,th,14);c.fill();
+      if(src){c.save();rr(c,x+4,y+4,tw5-8,th-8,10);c.clip();c.drawImage(src,x+4,y+4,tw5-8,th-8);c.restore();}
+      else{c.fillStyle='#b99aa9';c.font=F(26,true);c.textAlign='center';c.fillText('leer',x+tw5/2,y+th/2-14);c.textAlign='left';}
+      c.lineWidth=PT.sel===k?10:4;c.strokeStyle=PT.sel===k?'#ff4f8b':'#e5568f';rr(c,x,y,tw5,th,14);c.stroke();p.buttons.push({id:'ph:'+k,x,y,w:tw5,h:th,enabled:true});}
+    c.fillStyle='#7a4a60';c.font=F(23);para(c,'Eigene Fotos wählst du auf der Seite vor „Enter VR“ (Knopf oben links).',pad,oy+236+th+10,tw,30,2);
+    button(p,'clean','Foto säubern',pad,oy+470,bw,84,{});button(p,'restart','Neu starten',pad+bw+20,oy+470,bw,84,{});
+  }
+  button(p,'sound',muted?'Ton: AUS':'Ton: AN',pad,oy+570,bw,84,{});
+  button(p,'exitvr','VR beenden',pad+bw+20,oy+570,bw,84,{fill:'#ffe1ee'});
   c.fillStyle='#9a6a80';c.font=F(28);c.fillText('Monster-Konditorei v'+VERSION,pad,H-52);}
 function drawHelp(){const p=P.help,c=p.ctx,W=p.w,H=p.h,pad=34,tw=W-2*pad;
   panelBg(c,W,H,'#f4fffa','#3fc79a');p.buttons=[];c.textBaseline='top';c.textAlign='left';
   c.fillStyle='#1f8f6b';c.font=F(50,true);c.fillText("So geht's",pad,26);
   c.fillStyle='#24493d';c.font=F(36);let y=110;
-  for(const t of ['1. Strahl auf Essen richten, Auslöser gedrückt halten.','2. Mit Schwung werfen und Auslöser loslassen.','3. Triff das Maul! Jedes Essen löst etwas anderes aus.','Am PC: Essen anklicken. Ziehen = umsehen.'])y=para(c,t,pad,y,tw,46)+14;
+  for(const t of (MODE==='torte'?['1. Torte mit dem Strahl greifen, Auslöser halten.','2. Auf das Foto zeigen, mit Schwung werfen und loslassen.','3. Je genauer du zielst, desto besser der Treffer!','Foto wechseln: im Menü unter „Ziel wählen“.','Am PC: Torte anklicken oder aufs Foto ziehen.']:['1. Strahl auf Essen richten, Auslöser gedrückt halten.','2. Mit Schwung werfen und Auslöser loslassen.','3. Triff das Maul! Jedes Essen löst etwas anderes aus.','Am PC: Essen anklicken. Ziehen = umsehen.']))y=para(c,t,pad,y,tw,46)+14;
   button(p,'helpclose','Schild ausblenden',pad,H-120,tw,84,{fill:'#d5f7ea',stroke:'#3fc79a'});}
 function redraw(){if(dirty.hud){drawHud();P.hud.tex.needsUpdate=true;dirty.hud=false;}if(dirty.help){drawHelp();P.help.tex.needsUpdate=true;dirty.help=false;}}
 
@@ -424,9 +538,13 @@ function panelAct(id){
   else if(id==='helpclose'){P.help.mesh.visible=false;}
   else if(id==='sound'){muted=!muted;if(master)master.gain.value=muted?0:0.35;dirty.hud=true;}
   else if(id==='restart')restart();
+  else if(id==='clean'){clearSplat();sfx.pop();}
+  else if(id.startsWith('mode:')){const m=id.slice(5);if(m!==MODE)setMode(m);sfx.pop();}
+  else if(id.startsWith('ph:')){if(!selectTarget(+id.slice(3)))sfx.miss();else sfx.pop();}
   else if(id.startsWith('col')){setBodyColor(+id.slice(3));sfx.pop();dirty.hud=true;}
 }
 function restart(){
+  PT.hits=0;clearSplat();
   mon.count=0;mon.unlocked={};for(const k in acc)acc[k].visible=false;endParty();
   for(const it of [...items])removeItem(it);slots.forEach(s=>{s.item=null;s.timer=0;});anims.length=0;timers.length=0;
   mp.tint=0;mp.spinOn=false;mp.eyeScale=1;mp.mouthHold=0;mp.squash=0;mp.tilt=0;mp.armWave=0;mp.tongue=0;mp.jump=0;
@@ -473,18 +591,20 @@ renderer.setAnimationLoop(()=>{
     camera.rotation.set(pitch,yaw,0,'YXZ');
     if(mouseItem){camera.updateMatrixWorld();const tp=mouseRay.o.clone().addScaledVector(mouseRay.d,1.1);mouseItem.group.position.lerp(tp,Math.min(1,dt*18));mouseItem.group.rotation.y+=dt*3;}
   }
-  tickAnims(dt);updateFlying(dt);updateMonster(dt,time);updateConfetti(dt);updatePuffs(dt);updateBubble(dt);
+  tickAnims(dt);updateFlying(dt);updateMonster(dt,time);updateConfetti(dt);updatePuffs(dt);updateBubble(dt);updateDrips(dt);
   for(const it of items){if(it.state==='idle'&&it.slot>=0&&!it.hover)it.group.rotation.y+=dt*0.4;}
   redraw();renderer.render(scene,camera);
 });
 
 /* ================= Start ================= */
 document.title=`Monster-Konditorei v${VERSION}`;
-initSlots();
+{let m=null;try{m=localStorage.getItem('mk_mode');}catch(e){}const want=Q.get('mode')||m;if(want==='torte'){MODE='torte';document.getElementById('verh').textContent='Torte anklicken und aufs Foto ziehen = werfen';mon.root.visible=false;PT.g.visible=true;selectTarget(-1);TCV.__init=1;}}
+initSlots();loadPhotos();
 if(Q.get('help')==='0')P.help.mesh.visible=false;
 if(TEST){
   const proj=v=>{const r=dom.getBoundingClientRect();const p=v.clone().project(camera);return {x:r.left+(p.x+1)/2*r.width,y:r.top+(1-p.y)/2*r.height};};
-  window.__app={mon,mp,items,flying,slots,camera,
+  window.__app={mon,mp,items,flying,slots,camera,PT,setMode,selectTarget,photoCv,storePhotoCanvas,drips,
+    getMode:()=>MODE,
     itemPos(type){camera.updateMatrixWorld();const it=items.find(i=>i.type===type&&i.state==='idle');if(!it)return null;const v=it.group.getWorldPosition(new THREE.Vector3());v.y+=0.1;return proj(v);},
     btnPos(panel,id){camera.updateMatrixWorld();const p=P[panel],b=p.buttons.find(b=>b.id===id);if(!b)return null;const u=(b.x+b.w/2)/p.w,v=1-(b.y+b.h/2)/p.h;const w=new THREE.Vector3((u-0.5)*p.wm,(v-0.5)*p.hm,0);p.mesh.updateMatrixWorld();return proj(w.applyMatrix4(p.mesh.matrixWorld));},
     setView(y,p,f){yaw=y;pitch=p;if(f){camera.fov=f;camera.updateProjectionMatrix();}},
