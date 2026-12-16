@@ -7,20 +7,31 @@ Norddeutschland erkunden und 15 Sternbilder finden. Godot 4.8, OpenXR.
 
 | Taste | Funktion |
 |---|---|
-| Auslöser | Suchen: Sternbild auswählen, danach nächstes Sternbild |
-| Grip | Spielart wechseln: Entdecken ⇄ Suchen |
+| Auslöser | auswählen / weiter (Entdecken: Geschichte vorlesen). Über der Tafel gedrückt halten = Tafel verschieben |
+| Grip (seitlich) | nächstes Spiel |
 | A / X | Jahreszeit weiter, der Himmel dreht sich (Winter → Frühling → Sommer → Herbst) |
 | B / Y | Hilfslinien und Sternnamen an/aus |
+| Stick hoch / runter | mehr / weniger Sterne (wenige, mittlere Menge, alle) |
+| Stick links / rechts | Himmel drehen (Zeitraffer, nur beim Entdecken) |
+| Stick drücken | Tafel wieder vor mich holen |
 
-- **Entdecken:** auf den Himmel zeigen. Die Figur leuchtet auf, Name und kurze Geschichte stehen auf der Tafel am linken Controller.
+Die Tafel schwebt vor dir und zeigt Aufgabe, Geschichte und die Tastenbelegung. Unten steht die zuletzt gedrückte Taste.
+
+## Spiele
+
+- **Entdecken:** auf den Himmel zeigen, die Figur leuchtet auf, Name und Geschichte erscheinen.
 - **Suchen:** "Finde das Sternbild X". Nach 20 s kommt ein Tipp, nach 45 s ein Hinweiskreis.
-- Es werden nur Sternbilder gefragt, die in der gewählten Jahreszeit hoch genug am Himmel stehen.
+- **Verbinden:** Die Sterne eines Sternbilds leuchten als Ringe. Alle antippen, dann erscheint die Figur.
+- **Polarstern:** Lehrpfad in vier Schritten: Großer Wagen finden, Merak und Dubhe, Abstand fünfmal anlegen, Polarstern.
 
-Am PC zum Testen: Maus zeigen, rechte Maustaste halten und ziehen = umschauen, Linksklick = Auslöser, M / J / H = Spielart / Jahreszeit / Hilfslinien.
+Standardmäßig sieht man nur wenige Sterne (362), damit die Figuren erkennbar sind. Die Sterne der 15 Sternbilder sind immer dabei.
+Es werden nur Sternbilder gefragt, die in der gewählten Jahreszeit hoch genug am Himmel stehen.
+
+Am PC zum Testen: Maus zeigen, rechte Maustaste halten und ziehen = umschauen, Linksklick = Auslöser, M / J / H / S = Spiel / Jahreszeit / Hilfslinien / Sternmenge.
 
 ## Daten
 
-`data/sterne.json` (5.044 Sterne bis Helligkeit 6) und `data/sternbilder.json` (Linien, deutsche Namen, Geschichten)
+`data/sterne.json` (5.044 Sterne bis Helligkeit 6, nach Sichtbarkeit sortiert) und `data/sternbilder.json` (Linien, deutsche Namen, Geschichten)
 werden von `tools/daten_bauen.py` aus [d3-celestial](https://github.com/ofrohn/d3-celestial) erzeugt
 (Hipparcos-Katalog der ESA, IAU-Sternbilder). Die Texte (Geschichten, Tipps) stehen im Skript unter `AUSWAHL`;
 dort lassen sich weitere Sternbilder aus den 88 ergänzen.

@@ -93,6 +93,7 @@ STERNE = {
     97649: "Atair", 69673: "Arktur", 27989: "Beteigeuze", 24436: "Rigel",
     21421: "Aldebaran", 24608: "Capella", 49669: "Regulus", 37826: "Pollux",
     36850: "Kastor", 37279: "Prokyon",
+    54061: "Dubhe", 53910: "Merak",   # die "Hinterachse" des Großen Wagens
 }
 
 
@@ -101,21 +102,33 @@ def main():
     namen = holen("constellations.json")["features"]
     linien = holen("constellations.lines.json")["features"]
 
+    # Eckpunkte aller ausgewaehlten Sternbilder: diese Sterne werden immer gezeigt
+    lin = {f["id"]: f["geometry"]["coordinates"] for f in linien}
+    ecken = []
+    for sid in AUSWAHL:
+        for kette in lin[sid]:
+            ecken.extend((ra_grad(p[0]), p[1]) for p in kette)
+
+    def ist_ecke(ra, dec):
+        return any(abs(ra - e[0]) < 0.03 and abs(dec - e[1]) < 0.03 for e in ecken)
+
     stern_liste = []
     benannt = []
     for f in sterne:
         lon, lat = f["geometry"]["coordinates"]
         mag = f["properties"]["mag"]
         bv = float(f["properties"]["bv"] or 0.6)
-        stern_liste.append([round(ra_grad(lon), 3), round(lat, 3), round(mag, 2), round(bv, 2)])
+        ra = ra_grad(lon)
+        # eff: Sortierwert. Figuren-Sterne zaehlen wie helle Sterne (immer sichtbar).
+        eff = min(mag, 3.4) if ist_ecke(ra, lat) else mag
+        stern_liste.append([round(ra, 3), round(lat, 3), round(mag, 2), round(bv, 2), round(eff, 2)])
         if f["id"] in STERNE:
-            benannt.append({"name": STERNE[f["id"]], "ra": round(ra_grad(lon), 3),
+            benannt.append({"name": STERNE[f["id"]], "ra": round(ra, 3),
                             "dec": round(lat, 3), "mag": mag})
     assert len(benannt) == len(STERNE), "Nicht alle Sternnamen gefunden"
+    stern_liste.sort(key=lambda e: e[4])
 
     mitte = {f["id"]: f["geometry"]["coordinates"] for f in namen}
-    lin = {f["id"]: f["geometry"]["coordinates"] for f in linien}
-
     bilder = []
     for sid, (name, text, tipp, zeit) in AUSWAHL.items():
         ketten = [[[round(ra_grad(p[0]), 3), round(p[1], 3)] for p in kette] for kette in lin[sid]]
@@ -125,6 +138,8 @@ def main():
         json.dump(stern_liste, f, separators=(",", ":"))
     with open(os.path.join(OUT, "sternbilder.json"), "w") as f:
         json.dump({"bilder": bilder, "sterne": benannt}, f, ensure_ascii=False, separators=(",", ":"))
+    for g in (3.5, 4.6, 6.5):
+        print("  eff <=", g, ":", sum(1 for e in stern_liste if e[4] <= g))
     print(len(stern_liste), "Sterne,", len(bilder), "Sternbilder,", len(benannt), "benannte Sterne")
 
 
