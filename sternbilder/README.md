@@ -19,10 +19,12 @@ Die Tafel schwebt vor dir und zeigt Aufgabe, Geschichte und die Tastenbelegung. 
 
 ## Spiele
 
+- **Sternen-Jagd (Standard, für Kinder):** Die App nennt ein Sternbild und zeigt auf der Tafel ein Suchbild davon. Mit dem Controller zeigen und den Auslöser ziehen. Heiß-Kalt-Spiel: Zielkreis, Vibration und Text werden "heißer", je näher man ist. Nach 12 s kommt die Himmelsrichtung, nach 30 s ein Hinweiskreis. Gefunden gibt Feuerwerk, Klang und die Figur leuchtet auf. Fünf Sternbilder füllen die Sterne-Leiste, dann dreht sich der Himmel zur nächsten Jahreszeit. Nach 20 Sternbildern (vier Jahreszeiten) ist man Sternen-Meister.
 - **Entdecken:** auf den Himmel zeigen, die Figur leuchtet auf, Name und Geschichte erscheinen.
-- **Suchen:** "Finde das Sternbild X". Nach 20 s kommt ein Tipp, nach 45 s ein Hinweiskreis.
 - **Verbinden:** Die Sterne eines Sternbilds leuchten als Ringe. Alle antippen, dann erscheint die Figur.
 - **Polarstern:** Lehrpfad in vier Schritten: Großer Wagen finden, Merak und Dubhe, Abstand fünfmal anlegen, Polarstern.
+
+Grip schaltet zwischen den Spielen um (für Große oder Lehrkräfte). Kinder brauchen nur Zeigen und Auslöser.
 
 Standardmäßig sieht man nur wenige Sterne (362), damit die Figuren erkennbar sind. Die Sterne der 15 Sternbilder sind immer dabei.
 Es werden nur Sternbilder gefragt, die in der gewählten Jahreszeit hoch genug am Himmel stehen.

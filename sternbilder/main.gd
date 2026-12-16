@@ -20,7 +20,7 @@ const R := 80.0                 # Abstand der Sterne in Metern
 const LAT := 52.5               # Breitengrad (Norddeutschland)
 const SEASONS: Array[String] = ["Winter", "Frühling", "Sommer", "Herbst"]
 const SEASON_LST_H: Array[float] = [5.0, 11.0, 17.0, 23.0]   # Sternzeit am späten Abend
-const HIT_DEG := 6.0            # so genau muss man zeigen
+const HIT_DEG := 8.0            # so genau muss man zeigen
 const MIN_ALT_DEG := 15.0       # darunter gilt ein Sternbild als nicht sichtbar
 const LINE_DEG := 0.4           # Strichbreite der Sternbild-Linien
 const TIPP_AFTER_S := 20.0
@@ -31,10 +31,11 @@ const HELP_LEVEL := 0.3         # Helligkeit der Hilfslinien
 const STAR_LIMITS: Array[float] = [3.5, 4.6, 6.5]
 const STAR_NAMES: Array[String] = ["wenige Sterne", "mittlere Sternmenge", "alle Sterne"]
 const TAP_DEG := 3.5            # Verbinden: so genau muss man den Stern treffen
-const MODE_NAMES: Array[String] = ["Entdecken", "Suchen", "Verbinden", "Polarstern"]
+const MODE_NAMES: Array[String] = ["Sternen-Jagd", "Entdecken", "Verbinden", "Polarstern"]
+const SEASON_GOAL := 5          # Sternbilder pro Jahreszeit in der Sternen-Jagd
 
-enum Mode { ENTDECKEN, SUCHEN, VERBINDEN, POLARSTERN }
-enum Phase { LOOKING, FOUND }
+enum Mode { JAGD, ENTDECKEN, VERBINDEN, POLARSTERN }
+enum Phase { INTRO, LOOKING, FOUND, DONE, SEASON }
 
 
 class Figure:
@@ -108,7 +109,20 @@ var merak := Vector3.ZERO
 var polaris := Vector3.ZERO
 var ring_mat_todo: StandardMaterial3D
 var ring_mat_done: StandardMaterial3D
-var mode := Mode.ENTDECKEN
+var jagd_found := 0
+var jagd_total := 0
+var jagd_done: Array[String] = []
+var wrong_tries := 0
+var warm_cat := -1
+var buzz_t := 0.0
+var auto_t := 0.0
+var big_label: Label3D
+var card: MeshInstance3D
+var card_cap: Label3D
+var badges: Array[MeshInstance3D] = []
+var fireworks: CPUParticles3D
+var pointer_mat: StandardMaterial3D
+var mode := Mode.JAGD
 var phase := Phase.LOOKING
 var help_on := true
 var season := 0
@@ -155,7 +169,7 @@ func _ready() -> void:
 	lst_cur = deg_to_rad(SEASON_LST_H[0] * 15.0)
 	lst_target = lst_cur
 	_apply_sky()
-	_enter_mode(Mode.ENTDECKEN)
+	_enter_mode(Mode.JAGD)
 	_refresh_foot()
 
 
@@ -419,6 +433,7 @@ func _build_sky() -> void:
 	# Ringe: Zielkreis am Controller und Such-Hinweis
 	var pm := _glow_material(ring_tex, 2, true)
 	pm.albedo_color = Color(0.6, 0.95, 1.0, 0.9)
+	pointer_mat = pm
 	pointer_ring = _quad_node(deg_to_rad(5.0) * R * 0.9, pm)
 	add_child(pointer_ring)
 	var hm := _glow_material(ring_tex, 2, true)
@@ -550,6 +565,23 @@ func _build_hud() -> void:
 	tablet.add_child(bgn)
 	title_label = _hud_label(44, Color(1.0, 0.88, 0.4), Vector3(-0.175, 0.16, 0.002), VERTICAL_ALIGNMENT_TOP)
 	body_label = _hud_label(30, Color(0.95, 0.97, 1.0), Vector3(-0.175, 0.11, 0.002), VERTICAL_ALIGNMENT_TOP)
+	big_label = _hud_label(52, Color(1.0, 0.9, 0.45), Vector3(-0.175, 0.095, 0.002), VERTICAL_ALIGNMENT_TOP)
+	tablet.add_child(big_label)
+	for i in SEASON_GOAL:
+		var bm := _glow_material(glow_tex, 22, false)
+		bm.albedo_color = Color(0.45, 0.45, 0.55, 0.8)
+		var b := _quad_node(0.038, bm)
+		b.position = Vector3(-0.157 + i * 0.04, 0.122, 0.003)
+		tablet.add_child(b)
+		badges.append(b)
+	card = MeshInstance3D.new()
+	card.position = Vector3(0.10, -0.015, 0.003)
+	tablet.add_child(card)
+	card_cap = _hud_label(22, Color(0.7, 0.8, 0.9), Vector3(0.10, -0.1, 0.003), VERTICAL_ALIGNMENT_TOP)
+	card_cap.width = 300.0
+	card_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	card_cap.text = "So sieht es aus"
+	tablet.add_child(card_cap)
 	foot_label = _hud_label(20, Color(0.6, 0.7, 0.8), Vector3(-0.175, -0.16, 0.002), VERTICAL_ALIGNMENT_BOTTOM)
 	for l in [title_label, body_label, foot_label]:
 		tablet.add_child(l)
@@ -804,8 +836,8 @@ func _select() -> void:
 		Mode.ENTDECKEN:
 			if hover_fig != null:
 				_speak("%s. %s" % [hover_fig.title, hover_fig.text])
-		Mode.SUCHEN:
-			_select_search()
+		Mode.JAGD:
+			_select_jagd()
 		Mode.VERBINDEN:
 			if phase == Phase.FOUND:
 				_start_connect()
@@ -815,23 +847,29 @@ func _select() -> void:
 			_polar_select()
 
 
-func _select_search() -> void:
-	if phase == Phase.FOUND:
-		_start_round()
-		return
-	var f := _pick_figure(_pointer_dir())
-	if f == target:
-		_on_found()
-	elif f != null:
-		sfx_no.play()
-		_buzz(0.3, 0.08)
-		flash("Nein, das ist %s. Such weiter nach %s." % [f.title, target.title], 4.0)
-		_refresh_panel()
-	else:
-		sfx_no.play()
-		_buzz(0.2, 0.05)
-		flash("Dort ist kein Sternbild. Such weiter!", 3.0)
-		_refresh_panel()
+func _select_jagd() -> void:
+	match phase:
+		Phase.INTRO, Phase.DONE:
+			sfx_tap.play()
+			jagd_total = 0
+			jagd_found = 0
+			jagd_done.clear()
+			_jagd_next()
+		Phase.FOUND:
+			_jagd_next()
+		Phase.LOOKING:
+			var f := _pick_figure(_pointer_dir())
+			if f == target:
+				_on_found()
+			else:
+				wrong_tries += 1
+				sfx_no.play()
+				_buzz(0.3, 0.08)
+				if f != null:
+					flash("Fast! Das ist %s. Such weiter." % f.title, 3.5)
+				else:
+					flash("Hier ist kein Sternbild. Such weiter!", 3.0)
+				_refresh_panel()
 
 
 # ---------------------------------------------------------------- Zusatzobjekte
@@ -873,6 +911,35 @@ func _ribbon(points: Array[Vector3], width_deg: float) -> ArrayMesh:
 
 
 func _build_extras() -> void:
+	fireworks = CPUParticles3D.new()
+	fireworks.emitting = false
+	fireworks.one_shot = true
+	fireworks.amount = 70
+	fireworks.lifetime = 1.9
+	fireworks.explosiveness = 1.0
+	fireworks.local_coords = false
+	fireworks.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	fireworks.emission_sphere_radius = 1.0
+	fireworks.direction = Vector3.UP
+	fireworks.spread = 180.0
+	fireworks.initial_velocity_min = 8.0
+	fireworks.initial_velocity_max = 24.0
+	fireworks.gravity = Vector3(0, -2.5, 0)
+	fireworks.scale_amount_min = 0.6
+	fireworks.scale_amount_max = 1.5
+	var fg := Gradient.new()
+	fg.set_color(0, Color(1.0, 0.95, 0.6, 1.0))
+	fg.set_color(1, Color(1.0, 0.35, 0.2, 0.0))
+	fg.add_point(0.4, Color(1.0, 0.8, 0.3, 0.9))
+	fireworks.color_ramp = fg
+	var fm := _glow_material(glow_tex, 4, false)
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fm.vertex_color_use_as_albedo = true
+	var fq := QuadMesh.new()
+	fq.size = Vector2(2.4, 2.4)
+	fq.material = fm
+	fireworks.mesh = fq
+	sky.add_child(fireworks)
 	ring_mat_todo = _glow_material(ring_tex, 3, true)
 	ring_mat_todo.albedo_color = Color(1.0, 0.85, 0.3, 1.0)
 	ring_mat_done = _glow_material(ring_tex, 3, true)
@@ -941,10 +1008,13 @@ func _enter_mode(m: Mode) -> void:
 	help_on = (m == Mode.ENTDECKEN)
 	flash("", 0.0)
 	match m:
-		Mode.SUCHEN:
+		Mode.JAGD:
 			found_count = 0
 			last_target = null
-			_start_round()
+			jagd_total = 0
+			jagd_found = 0
+			jagd_done.clear()
+			_jagd_intro()
 		Mode.VERBINDEN:
 			found_count = 0
 			last_target = null
@@ -958,8 +1028,12 @@ func _enter_mode(m: Mode) -> void:
 func _pick_target() -> void:
 	var cands: Array[Figure] = []
 	for f in figures:
-		if _is_visible(f) and f != last_target:
+		if _is_visible(f) and f != last_target and not (mode == Mode.JAGD and jagd_done.has(f.id)):
 			cands.append(f)
+	if cands.is_empty():
+		for f in figures:
+			if _is_visible(f):
+				cands.append(f)
 	if cands.is_empty():
 		cands = figures.duplicate()
 	target = cands[randi() % cands.size()]
@@ -971,10 +1045,126 @@ func _pick_target() -> void:
 	flash("", 0.0)
 
 
-func _start_round() -> void:
+func _jagd_intro() -> void:
+	phase = Phase.INTRO
+	target = null
+	flash("", 0.0)
+	_speak("Willkommen, Sternenforscher! Zeig mit dem Controller zum Himmel und zieh am Auslöser.")
+	_refresh_panel()
+
+
+func _jagd_next() -> void:
+	if jagd_found >= SEASON_GOAL:
+		jagd_found = 0
+		jagd_done.clear()
+		target = null
+		name_label.visible = false
+		if jagd_total >= SEASON_GOAL * SEASONS.size():
+			phase = Phase.DONE
+			sfx_ok.play()
+			_speak("Du bist Sternen-Meister!")
+			_finale()
+			_refresh_panel()
+		else:
+			phase = Phase.SEASON
+			sfx_ok.play()
+			_burst(Vector3(0, 0.8, -0.6).normalized(), true)
+			_refresh_panel()
+			_next_season()
+		return
 	_pick_target()
+	_build_card(target)
+	wrong_tries = 0
+	warm_cat = -1
 	_speak("Finde das Sternbild %s." % target.title)
 	_refresh_panel()
+
+
+## Wo am Himmel? Himmelsrichtung und Höhe in Worten.
+func _where(f: Figure) -> String:
+	var v := sky.basis * f.center
+	var az := fposmod(rad_to_deg(atan2(v.x, -v.z)), 360.0)
+	var names: Array[String] = ["Norden", "Nordosten", "Osten", "Südosten", "Süden", "Südwesten", "Westen", "Nordwesten"]
+	var alt := rad_to_deg(asin(clampf(v.y, -1.0, 1.0)))
+	var hoch := "tief am Himmel"
+	if alt >= 60.0:
+		hoch = "ganz hoch oben"
+	elif alt >= 30.0:
+		hoch = "mittelhoch"
+	return "Schau nach %s, %s." % [names[int(round(az / 45.0)) % 8], hoch]
+
+
+func _first_sentence(t: String) -> String:
+	var i := t.find(". ")
+	return t if i < 0 else t.substr(0, i + 1)
+
+
+## Zeichnet die Figur als kleines Suchbild auf die Tafel (so, wie man sie am Himmel sieht).
+func _build_card(f: Figure) -> void:
+	var c := f.center
+	var up := sky.basis.inverse() * Vector3.UP
+	var upp := up - c * up.dot(c)
+	if upp.length() < 0.05:
+		upp = Vector3(0, 0, 1) - c * c.z
+	upp = upp.normalized()
+	var right := c.cross(upp)
+	var a2: Array[Vector2] = []
+	var b2: Array[Vector2] = []
+	var lo := Vector2(1e9, 1e9)
+	var hi := Vector2(-1e9, -1e9)
+	for i in f.seg_a.size():
+		for k in 2:
+			var p := f.seg_a[i] if k == 0 else f.seg_b[i]
+			var x := p.dot(right)
+			var y := p.dot(upp)
+			var l := sqrt(x * x + y * y)
+			var q := Vector2.ZERO if l < 1e-6 else Vector2(x, y) / l * c.angle_to(p)
+			if k == 0:
+				a2.append(q)
+			else:
+				b2.append(q)
+			lo = lo.min(q)
+			hi = hi.max(q)
+	var size := hi - lo
+	var sc := minf(0.15 / maxf(size.x, 0.01), 0.13 / maxf(size.y, 0.01))
+	var mid := (lo + hi) * 0.5
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in a2.size():
+		var pa := (a2[i] - mid) * sc
+		var pb := (b2[i] - mid) * sc
+		var d := (pb - pa)
+		if d.length() > 1e-5:
+			var n := Vector2(-d.y, d.x).normalized() * 0.0016
+			for v: Vector2 in [pa - n, pa + n, pb + n, pa - n, pb + n, pb - n]:
+				st.add_vertex(Vector3(v.x, v.y, 0))
+		for pt: Vector2 in [pa, pb]:
+			var h := 0.0045
+			for v: Vector2 in [pt + Vector2(-h, -h), pt + Vector2(h, -h), pt + Vector2(h, h), pt + Vector2(-h, -h), pt + Vector2(h, h), pt + Vector2(-h, h)]:
+				st.add_vertex(Vector3(v.x, v.y, 0))
+	card.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.no_depth_test = true
+	m.render_priority = 22
+	m.albedo_color = Color(1.0, 0.92, 0.55)
+	card.material_override = m
+
+
+func _burst(dir: Vector3, big := false) -> void:
+	fireworks.position = dir * R * 0.85
+	fireworks.amount = 150 if big else 70
+	fireworks.restart()
+
+
+func _finale() -> void:
+	for i in 6:
+		var d := Vector3(randf_range(-1, 1), randf_range(0.3, 1.0), randf_range(-1, 1)).normalized()
+		_burst(sky.basis.inverse() * d, true)
+		sfx_ok.play()
+		await get_tree().create_timer(0.7).timeout
 
 
 func _start_connect() -> void:
@@ -1036,7 +1226,15 @@ func _on_found() -> void:
 	_buzz(0.9, 0.2)
 	hint_ring.visible = false
 	flash("", 0.0)
-	_speak("Richtig! Das ist %s. %s" % [target.title, target.text])
+	if mode == Mode.JAGD:
+		jagd_found += 1
+		jagd_total += 1
+		jagd_done.append(target.id)
+		auto_t = 10.0
+		_burst(target.center)
+		_speak("Super! Das ist %s. %s" % [target.title, _first_sentence(target.text)])
+	else:
+		_speak("Richtig! Das ist %s. %s" % [target.title, target.text])
 	_refresh_panel()
 
 
@@ -1086,56 +1284,78 @@ func flash(t: String, secs: float) -> void:
 
 func _refresh_foot() -> void:
 	var sel := "vorlesen" if mode == Mode.ENTDECKEN else "auswählen / weiter"
+	if mode == Mode.JAGD:
+		sel = "gefunden!"
 	var stick := "Stick links/rechts dreht, hoch/runter: Sternmenge" if mode == Mode.ENTDECKEN \
 		else "Stick hoch/runter: Sternmenge"
+	foot_label.visible = mode != Mode.JAGD
 	foot_label.text = "Auslöser: %s · Grip: nächstes Spiel\nA/X: Jahreszeit · B/Y: Hilfslinien\n%s\nStickdruck: Tafel zu mir · Tafel mit Auslöser ziehen\nLetzte Taste: %s" % [sel, stick, last_btn]
 
 
 func _refresh_panel() -> void:
 	title_label.text = "%s · %s" % [MODE_NAMES[mode], SEASONS[season]]
+	foot_label.visible = mode != Mode.JAGD
+	var jagd := mode == Mode.JAGD
+	var in_round := jagd and (phase == Phase.LOOKING or phase == Phase.FOUND) and target != null
+	for i in badges.size():
+		badges[i].visible = jagd
+		(badges[i].material_override as StandardMaterial3D).albedo_color = \
+			Color(1.0, 0.85, 0.3, 1.0) if i < jagd_found else Color(0.45, 0.45, 0.55, 0.8)
+	big_label.visible = in_round
+	card.visible = in_round
+	card_cap.visible = in_round
+	body_label.width = 300.0 if in_round else 640.0
+	body_label.position.y = 0.04 if in_round else (0.095 if jagd else 0.11)
 	var top := ""
-	if mode == Mode.SUCHEN or mode == Mode.VERBINDEN:
+	if mode == Mode.VERBINDEN:
 		top = "Gefunden: %d\n\n" % found_count
-	if flash_t > 0.0:
-		top = flash_text + "\n\n"
 	var body := ""
 	match mode:
+		Mode.JAGD:
+			match phase:
+				Phase.INTRO:
+					body = "Willkommen, Sternenforscher!\n\nZeig mit dem Controller auf den Himmel. Ich sage dir ein Sternbild, und du findest es. Wenn du es gefunden hast, zieh am Auslöser.\n\nAuslöser: Los geht's!"
+				Phase.SEASON:
+					body = "Super! Fünf Sternbilder gefunden!\n\nGleich dreht sich der Himmel zur nächsten Jahreszeit."
+				Phase.DONE:
+					body = "Du bist Sternen-Meister!\n\nDu hast alle %d Sternbilder gefunden!\n\nAuslöser: noch einmal spielen" % (SEASON_GOAL * SEASONS.size())
+				Phase.FOUND:
+					big_label.text = target.title.to_upper() + "!"
+					body = "%s\n\nWeiter: Auslöser" % _first_sentence(target.text)
+				_:
+					big_label.text = "Finde: " + target.title.to_upper()
+					var warm: Array[String] = ["Heiß! Jetzt auslösen!", "Warm ...", "Lauwarm", "Kalt"]
+					body = warm[maxi(warm_cat, 0) if warm_cat >= 0 else 3]
+					if flash_t > 0.0:
+						body = flash_text
+					if search_t > 12.0:
+						body += "\n\n" + _where(target)
 		Mode.ENTDECKEN:
 			if hover_fig != null:
 				body = "%s\n\n%s\n\nZu sehen: %s" % [hover_fig.title.to_upper(), hover_fig.text, hover_fig.zeit]
 			else:
 				body = "Zeig mit dem Controller auf den Himmel. Wenn du auf eine Sternbild-Figur zeigst, leuchtet sie auf und du erfährst, wie sie heißt.\n\nDreh dich einmal ganz herum!"
 			body = (flash_text + "\n\n" if flash_t > 0.0 else "") + body
-		Mode.SUCHEN:
-			if phase == Phase.FOUND:
-				body = "Richtig! Das ist %s.\n\n%s\n\nAuslöser: nächstes Sternbild" % [target.title.to_upper(), target.text]
-				if found_count > 0:
-					title_label.text += " · %d" % found_count
-			else:
-				body = "%sFinde das Sternbild:\n%s\n\nZeig darauf und drück den Auslöser." % [top if flash_t <= 0.0 else flash_text + "\n\n", target.title.to_upper()]
-				if search_t > TIPP_AFTER_S:
-					body += "\n\nTipp: " + target.tipp
 		Mode.VERBINDEN:
 			if phase == Phase.FOUND:
 				body = "Geschafft! Das ist %s.\n\n%s\n\nAuslöser: nächstes Sternbild" % [target.title.to_upper(), target.text]
-				if found_count > 0:
-					title_label.text += " · %d" % found_count
 			else:
 				body = "Verbinde die Sterne vom\n%s\n\nZeig auf einen leuchtenden Ring und drück den Auslöser.\nGeschafft: %d von %d" % [target.title.to_upper(), tapped.count(true), nodes.size()]
 				if flash_t > 0.0:
 					body = flash_text + "\n\n" + body
 				if search_t > TIPP_AFTER_S:
 					body += "\n\nTipp: " + target.tipp
+			body = top + body
 		Mode.POLARSTERN:
 			match polar_step:
 				0:
-					body = "%sSo findest du den Polarstern.\n\nSchritt 1: Such den Großen Wagen im Norden. Er leuchtet schon. Zeig darauf und drück den Auslöser.\n\nSiehst du ihn nicht? Drück A/X für eine andere Jahreszeit." % top
+					body = "%sSo findest du den Polarstern.\n\nSchritt 1: Such den Großen Wagen im Norden. Er leuchtet schon. Zeig darauf und drück den Auslöser.\n\nSiehst du ihn nicht? Drück A/X für eine andere Jahreszeit." % (flash_text + "\n\n" if flash_t > 0.0 else "")
 				1:
-					body = "%sSchritt 2: Das sind Merak und Dubhe, die Hinterkante vom Wagenkasten.\n\nAuslöser: weiter" % top
+					body = "Schritt 2: Das sind Merak und Dubhe, die Hinterkante vom Wagenkasten.\n\nAuslöser: weiter"
 				2:
-					body = "%sSchritt 3: Miss den Abstand zwischen Merak und Dubhe und leg ihn fünfmal nach oben an. Zähl die Ringe mit!\n\nAuslöser: weiter" % top
+					body = "Schritt 3: Miss den Abstand zwischen Merak und Dubhe und leg ihn fünfmal nach oben an. Zähl die Ringe mit!\n\nAuslöser: weiter"
 				_:
-					body = "%sDas ist der Polarstern! Er steht fast genau im Norden und bewegt sich kaum. Wenn du ihn ansiehst, schaust du nach Norden.\n\nAuslöser: nochmal" % top
+					body = "Das ist der Polarstern! Er steht fast genau im Norden und bewegt sich kaum. Wenn du ihn ansiehst, schaust du nach Norden.\n\nAuslöser: nochmal"
 	body_label.text = body
 
 
@@ -1160,8 +1380,8 @@ func _process(delta: float) -> void:
 		_apply_sky()
 		if is_equal_approx(lst_cur, lst_target):
 			rotating = false
-			if mode == Mode.SUCHEN:
-				_start_round()
+			if mode == Mode.JAGD:
+				_jagd_next()
 			elif mode == Mode.VERBINDEN:
 				_start_connect()
 			else:
@@ -1189,19 +1409,58 @@ func _process(delta: float) -> void:
 		search_t += delta
 		if polar_step == 0 and search_t > TIPP_AFTER_S:
 			_show_hint_fig(fig_by_id["UMa"])
+	elif mode == Mode.JAGD:
+		_jagd_process(dir, delta)
 	elif phase == Phase.LOOKING:
 		search_t += delta
 		panel_timer += delta
 		if panel_timer > 1.0:
 			panel_timer = 0.0
 			_refresh_panel()
-		if search_t > RING_AFTER_S and mode == Mode.SUCHEN:
-			_show_hint_fig(target)
 	_update_lines(delta)
 	_update_labels()
 
 
+## Heiß-Kalt-Spiel: Zielkreis, Vibration und Text zeigen, wie nah man am Sternbild ist.
+func _jagd_process(dir: Vector3, delta: float) -> void:
+	if phase == Phase.FOUND:
+		auto_t -= delta
+		if auto_t <= 0.0:
+			_jagd_next()
+		return
+	if phase != Phase.LOOKING or target == null:
+		return
+	search_t += delta
+	panel_timer += delta
+	if panel_timer > 1.0:
+		panel_timer = 0.0
+		_refresh_panel()
+	var d := 90.0
+	if dir.y > 0.0:
+		d = rad_to_deg(_arc_dist(sky.global_transform.basis.inverse() * dir, target))
+	var cat := 3
+	if d < HIT_DEG:
+		cat = 0
+	elif d < 16.0:
+		cat = 1
+	elif d < 32.0:
+		cat = 2
+	if cat != warm_cat:
+		warm_cat = cat
+		_refresh_panel()
+	var cols: Array[Color] = [Color(1.0, 0.3, 0.2), Color(1.0, 0.65, 0.2), Color(0.9, 0.95, 0.4), Color(0.4, 0.7, 1.0)]
+	pointer_mat.albedo_color = cols[cat]
+	buzz_t -= delta
+	if buzz_t <= 0.0 and d < 40.0:
+		buzz_t = lerpf(0.12, 0.8, d / 40.0)
+		_buzz(lerpf(0.7, 0.1, d / 40.0), 0.03)
+	if search_t > 30.0 or wrong_tries >= 3:
+		_show_hint_fig(target)
+
+
 func _update_pointer(dir: Vector3) -> void:
+	if not (mode == Mode.JAGD and phase == Phase.LOOKING):
+		pointer_mat.albedo_color = Color(0.6, 0.95, 1.0, 0.9)
 	var show := dir.y > 0.03 and not rotating and drag_ctrl == null
 	pointer_ring.visible = show
 	if show:
@@ -1236,11 +1495,11 @@ func _update_lines(delta: float) -> void:
 			Mode.ENTDECKEN:
 				if f == hover_fig:
 					goal = 1.0
-			Mode.SUCHEN:
-				if f == target:
+			Mode.JAGD:
+				if f == target and target != null:
 					if phase == Phase.FOUND:
 						goal = 1.0
-					elif search_t > RING_AFTER_S:
+					elif search_t > 30.0 or wrong_tries >= 3:
 						goal = maxf(goal, 0.4)
 			Mode.VERBINDEN:
 				if f == target and phase == Phase.FOUND:
@@ -1260,7 +1519,7 @@ func _update_labels() -> void:
 	var shown: Figure = null
 	if mode == Mode.ENTDECKEN:
 		shown = hover_fig
-	elif (mode == Mode.SUCHEN or mode == Mode.VERBINDEN) and phase == Phase.FOUND:
+	elif (mode == Mode.JAGD or mode == Mode.VERBINDEN) and phase == Phase.FOUND and target != null:
 		shown = target
 	if shown != null and not rotating:
 		name_label.text = shown.title
