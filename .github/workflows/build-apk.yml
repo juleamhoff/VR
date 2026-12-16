@@ -33,19 +33,19 @@ jobs:
           BASE="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_RELEASE}"
           wget -q "$BASE/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64.zip" -O godot.zip
           wget -q "$BASE/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_export_templates.tpz" -O templates.tpz
-          unzip -q godot.zip
-          sudo mv "Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64" /usr/local/bin/godot
+          unzip -q godot.zip -d "$RUNNER_TEMP/g"
+          sudo mv "$RUNNER_TEMP/g/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64" /usr/local/bin/godot
           TPL="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_RELEASE}"
           mkdir -p "$TPL"
-          unzip -q templates.tpz -d templates_tmp
-          mv templates_tmp/templates/* "$TPL/"
+          unzip -q templates.tpz -d "$RUNNER_TEMP/templates_tmp"
+          mv "$RUNNER_TEMP"/templates_tmp/templates/* "$TPL/"
 
       - name: OpenXR-Vendors-Plugin laden (Meta-Quest-Unterstützung)
         run: |
           wget -q "https://github.com/GodotVR/godot_openxr_vendors/releases/download/${VENDORS_VERSION}/godotopenxrvendorsaddon.zip" -O vendors.zip
-          unzip -q vendors.zip -d vendors_tmp
+          unzip -q vendors.zip -d "$RUNNER_TEMP/vendors_tmp"
           mkdir -p addons
-          cp -r vendors_tmp/asset/addons/godotopenxrvendors addons/
+          cp -r "$RUNNER_TEMP/vendors_tmp/asset/addons/godotopenxrvendors" addons/
 
       - name: Android-Build-Vorlage installieren
         run: |
